@@ -300,7 +300,7 @@ def gather(conn, issues_table: str, question: str, sql: str, rows: list[dict]) -
         else:
             lines += [_line(i) for i in items]
     return {"issues": "\n".join(lines[:MAX_ISSUES]), "names": sorted(names), "wide": bool(wide),
-            "verified": len(picked_findings),
+            "verified": len(picked_findings), "behind": behind, "measures": sorted(measures),
             "records": _records(conn, names) if names and not wide else ""}
 
 
@@ -355,15 +355,50 @@ def budget(verified: int) -> tuple[int, int]:
 
 
 def prompt(question: str, sql: str, rows: list[dict], answer, explanation: str, found: dict) -> str:
-    """The reviewer's prompt: the answer, the issues and records behind it, and the rules with its budget."""
-    count, room = budget(found.get("verified", 0))
+    """The reviewer's prompt: the answer, the issues and records behind it, and the rules. With a ledger
+    (`ledger_text`), the problems inside the figure come first and there is no budget in characters;
+    without one, the rules carry the old budget."""
     shown = json.dumps(rows[:30], default=str)
-    return (f"QUESTION\n{question}\n\nQUERY\n{sql}\n\nRESULT ({len(rows)} rows)\n{shown}\n\n"
-            f"ANSWER GIVEN\n{json.dumps(answer, default=str)}\n{explanation}\n\n"
-            f"ISSUES FOUND IN THE BOOKS ({'company-wide figure: all issues inside the measure' if found['wide'] else 'touching what the answer names'})\n"
-            f"{found['issues'] or '(none)'}\n\n"
-            + (f"RECORDS BEHIND THE ANSWER\n{found['records']}\n\n" if found.get("records") else "")
+    head = (f"QUESTION\n{question}\n\nQUERY\n{sql}\n\nRESULT ({len(rows)} rows)\n{shown}\n\n"
+            f"ANSWER GIVEN\n{json.dumps(answer, default=str)}\n{explanation}\n\n")
+    records = f"RECORDS BEHIND THE ANSWER\n{found['records']}\n\n" if found.get("records") else ""
+    if "ledger_text" in found:
+        others = "\n".join(x for x in (found.get("issues") or "").splitlines() if not x.startswith("- [verified finding"))
+        return (head + f"THE LEDGER: KNOWN PROBLEMS IN THE RECORDS BEHIND THIS FIGURE, BY RECORD ID\n"
+                f"{found['ledger_text'] or '(none)'}\n\n"
+                f"OTHER ISSUES THE DETECTORS FOUND ({'company-wide figure' if found['wide'] else 'touching what the answer names'})\n"
+                f"{others or '(none)'}\n\n" + records
+                + REVIEW_RULES.replace(BUDGET_RULE, LEDGER_WRITE) + " " + LEDGER_RULES)
+    count, room = budget(found.get("verified", 0))
+    return (head + f"ISSUES FOUND IN THE BOOKS ({'company-wide figure: all issues inside the measure' if found['wide'] else 'touching what the answer names'})\n"
+            f"{found['issues'] or '(none)'}\n\n" + records
             + REVIEW_RULES.format(count=count, room=room))
+
+
+BUDGET_RULE = "Write at most {count} caveats, together under {room} characters (a reader takes in no more), "
+LEDGER_WRITE = "Write at most 14 caveats, each under 400 characters, "
+LEDGER_RULES = (
+    "The ledger lists, by record id, every known problem whose records sit inside this figure and how much "
+    "of the figure they are. Every entry marked MUST DISCLOSE needs a caveat that names at least one of its "
+    "records exactly as the ledger writes it; code checks this and adds a plain line for any you leave out, "
+    "so leave none out. Optional entries are yours to judge. For each problem say what happened, in order, "
+    "with dates and references (an amount added to the order after its invoice; a deal won and then moved "
+    "back to an open stage), and whose money it really is when the records say so: a memo or reference "
+    "naming another company's invoice means the money is that company's, so say so plainly, never 'may'. "
+    "For a count, sum, rate or ranking, give the figure without EACH problem separately, worked out from "
+    "the records (for example 'without the two supplier purchases: 81 won of 100, 81.00%'), before any "
+    "all-in corrected figure. The headline stays the books figure: a restated answer must start with the "
+    "figure the answer gave, and a corrected figure goes after it or in a caveat."
+)
+
+
+def join(explanation: str, caveats: list[str]) -> str:
+    """The explanation's first sentence with every caveat after it."""
+    caveats = [c.strip() for c in caveats or [] if c and c.strip()]
+    if not caveats:
+        return explanation
+    first = re.split(r"(?<=[.!?])\s+", (explanation or "").strip(), maxsplit=1)[0][:220]
+    return first + " Caveat: " + " ".join(caveats)
 
 
 CAVEAT_ROOM = 470  # the room with no verified finding inside the figure: about 700 characters with the first sentence
@@ -374,10 +409,39 @@ MAX_CAVEATS = 8
 CAVEAT_MAX = 300  # one caveat longer than this is a runaway, not a caveat
 
 
+REFERENCE = re.compile(r"\b[A-Z]{1,}[A-Z0-9]*/\d{4}/\d+\b|\b[A-Z]{1,3}\d{4,}\b|\b[A-Z]+-\d+\b|\b\d{4}-\d{2}-\d{2}\b")
+NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def first_number(value) -> float | None:
+    """The first figure in an answer, reading past record references and dates."""
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    text = REFERENCE.sub(" ", re.sub(r"(?<=\d),(?=\d{3})", "", text))
+    m = NUMBER.search(text)
+    return float(m.group(0)) if m else None
+
+
+def books_first(answer, proposed: str) -> bool:
+    """Whether a restated answer starts with the books figure: its first number is the answer's first."""
+    books, said = first_number(answer), first_number(proposed or "")
+    return books is None or (said is not None and abs(said - books) < 0.006)
+
+
+def corrected_line(proposed: str) -> str:
+    """A restated answer that did not lead with the books figure, as a caveat: 'Without ...: X'."""
+    text = (proposed or "").strip().rstrip(".")
+    m = re.match(r"(?i)^\$?(-?[\d,]+(?:\.\d+)?%?)\s+(?:\w+\s+){0,3}?(without|excluding|less|net of|leaving out)\s+(.+)$",
+                 text)
+    if m:
+        return f"{m.group(2).capitalize()} {m.group(3)}: {m.group(1)}."
+    return f"Corrected figure, not the books figure: {text}."
+
+
 def revised(answer, proposed: str):
-    """The reviewer's restated answer, used only when it keeps every number the original answer gave."""
+    """The reviewer's restated answer, used only when it starts with the books figure and keeps every
+    number the original answer gave."""
     proposed = (proposed or "").strip()
-    if not proposed:
+    if not proposed or not books_first(answer, proposed):
         return None
     flat = re.sub(r"(?<=\d),(?=\d{3})", "", proposed)
     numbers = re.findall(r"-?\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d{3})", "", json.dumps(answer, default=str)))

@@ -30,6 +30,73 @@ def ranking_advice(question: str, sql: str) -> str | None:
             "measure so the answer can state a tie.")
 
 
+RECORD_COLUMN = re.compile(r"(?i)^(\w*_name|name|\w*_ref|reference|customer_key|partner_id|invoice_id|payment_id|"
+                           r"order_id|deal_id)$")
+ID_KIND = {"invoice_id": "invoice", "payment_id": "payment", "order_id": "order", "deal_id": "deal",
+           "customer_key": "customer"}
+ASKS_TO_EXCLUDE = re.compile(r"(?i)\b(exclud\w*|without|except\w*|other than|not counting|leav\w* out|ignor\w*|"
+                             r"apart from|aside from|besides|net of)\b")
+
+
+def negative_filters(sql: str) -> list[tuple[str, object]]:
+    """(column, value) for every filter that leaves out a named record: `<>`, `!=`, `not in`, `not like`,
+    `not ilike` or `is distinct from` on a name, reference or id column against a literal."""
+    import sqlglot
+    from sqlglot import exp
+
+    try:
+        tree = sqlglot.parse_one(sql or "", read="postgres")
+    except Exception:  # noqa: BLE001 - an unreadable query is checked elsewhere
+        return []
+    if tree is None:
+        return []
+    out = []
+    for node in tree.find_all(exp.NEQ, exp.NullSafeNEQ, exp.Not):
+        cmp = node.this if isinstance(node, exp.Not) else node
+        if isinstance(cmp, exp.Paren):
+            cmp = cmp.this
+        if isinstance(node, exp.Not) and not isinstance(cmp, (exp.In, exp.Like, exp.ILike)):
+            continue
+        sides = [cmp.this] + ([cmp.expression] if cmp.args.get("expression") is not None else [])
+        column = next((s for s in sides if isinstance(s, exp.Column)), None)
+        if column is None or not RECORD_COLUMN.match(column.name):
+            continue
+        values = cmp.expressions if isinstance(cmp, exp.In) else [s for s in sides if s is not column]
+        for v in values:
+            if isinstance(v, exp.Literal):
+                out.append((column.name.lower(), int(v.this) if not v.is_string and v.this.isdigit()
+                            else v.this.strip("%").strip()))
+    return out
+
+
+def excluded_records(question: str, filters: list[tuple[str, object]], known: dict) -> list[str]:
+    """The filtered-out values that a verified finding names, unless the question itself names the record
+    or asks to leave something out. `known` is ledger.finding_names()."""
+    if not filters or ASKS_TO_EXCLUDE.search(question or ""):
+        return []
+    asked = (question or "").lower()
+    hits = []
+    for col, value in filters:
+        if isinstance(value, int):
+            kind = ID_KIND.get(col)
+            if kind and value in (known.get("ids") or {}).get(kind, ()) and not re.search(rf"\b{value}\b", asked):
+                hits.append(f"{col} {value}")
+            continue
+        v = str(value).lower()
+        if len(v) < 3 or v in asked:
+            continue
+        if any(v == r or v in r or (len(r) >= 5 and r in v) for r in known.get("refs") or ()):
+            hits.append(str(value))
+    return list(dict.fromkeys(hits))
+
+
+def books_advice(hits: list[str]) -> str:
+    """Why a query that filters out records a finding names is not run."""
+    return (f"The books figure must include {', '.join(hits)}: a note or finding says something is wrong "
+            "there, but the figure is what the books record. Remove that exclusion and report it as booked; "
+            "the problem is stated beside the figure, with the figure without it.")
+
+
 def missing_identifiers(identifiers: dict, question: str, rows: list[dict], answer) -> dict:
     """Identifier columns the question asks for whose values are in the rows but not in the answer.
 
