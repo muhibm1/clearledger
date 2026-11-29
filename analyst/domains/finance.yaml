@@ -79,7 +79,7 @@ tables:
       possible_unlinked_invoice_ids: Posted invoices of the same customer that no order lists and that fit in what is not yet invoiced. Possibly a rebill or a hand-made invoice for this deal. Not counted in invoiced.
       cancelled_invoice_ids: Invoices on the deal's orders that were cancelled.
       status: "One of: 'won, no order', 'order cancelled' (every order was cancelled; invoices and refunds still show), 'ordered, not invoiced', 'invoiced, unpaid', 'partly paid', 'paid' (nothing open and the whole order invoiced), 'paid, order not fully invoiced' (nothing open, but less was invoiced than ordered, so part of the job was never billed)."
-    notes: A deal is fully billed and collected only when status is 'paid'. 'paid, order not fully invoiced' still has value to bill.
+    notes: A deal is fully billed and collected only when status is 'paid'. 'paid, order not fully invoiced' still has value to bill. Its invoiced counts only invoices on won deals' orders; what a customer has been billed in all, even when asked next to its deals, is marts.revenue_by_customer.invoiced.
   intermediate.int_invoices:
     about: Every posted invoice and credit note, newest version only, with its customer, order and deal. Use it for invoice-level questions (which invoice, how many, by month, by currency, days late).
     columns:
