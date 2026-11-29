@@ -162,6 +162,11 @@ def unsafe_function(sql: str) -> str | None:
 def query(conn, sql: str) -> dict:
     """One read-only SELECT over the modeled schemas (marts, intermediate, staging), at most 200 rows,
     5 second limit. Rows that come from an Odoo record include its source_ref when selected."""
+    return query_capped(conn, sql, MAX_ROWS)
+
+
+def query_capped(conn, sql: str, max_rows: int) -> dict:
+    """`query` with another row cap, for internal callers only (not a tool)."""
     text = sql.strip().rstrip(";")
     if ";" in text or not re.match(r"(?is)^\s*(select|with)\b", text):
         return {"ok": False, "error": "one SELECT statement only"}
@@ -176,10 +181,10 @@ def query(conn, sql: str) -> dict:
             conn.execute("set transaction read only")
             conn.execute("set local statement_timeout = '5s'")
             conn.execute(f"set local role {READER}")
-            rows = _rows(conn, f"select * from ({text}) q limit {MAX_ROWS + 1}")
+            rows = _rows(conn, f"select * from ({text}) q limit {int(max_rows) + 1}")
     except psycopg.Error as exc:
         return {"ok": False, "error": f"{type(exc).__name__}: {str(exc).strip().splitlines()[0]}"}
-    return {"ok": True, "rows": rows[:MAX_ROWS], "truncated": len(rows) > MAX_ROWS}
+    return {"ok": True, "rows": rows[:max_rows], "truncated": len(rows) > max_rows}
 
 
 def check_citations(conn, refs: list[str] | str) -> dict:
