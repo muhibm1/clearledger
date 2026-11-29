@@ -165,7 +165,8 @@ after it was first entered. Frozen at 6d6729c.
 72/72 plain, 78/86 caveat, 42/42 cannot tell. Plain Opus on the same warehouse got 183 of 200
 (91.5%): 72/72, 70/86, 41/42. No model call failed and nothing was rerun.
 
-How to read the gap. It is 3 points on M and 6 on N, all of it on caveats. One company's score
+How to read the gap. It is 3 points on M and 6 on N: eight caveat questions and one
+"cannot tell" question that plain Opus answered with a figure. One company's score
 moves 3 to 4 points between runs of the same code, so M alone would not show a difference; the
 pooled 9 questions in 200 and the code check (85 of 86 caveat answers naming every point, against
 77 of 86) point the same way. The plain model is strong here partly because of what it is reading:
