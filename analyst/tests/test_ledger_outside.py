@@ -31,6 +31,16 @@ def test_a_refund_owed_back_on_paid_invoices_is_still_disclosed_with_what_is_ope
     assert any("INV/1" in c for c in caveats) and marked[0]["covered_by"] == "code"
 
 
+def test_a_receipt_applied_to_nothing_bears_on_what_is_open_whatever_the_finding_says_it_affects():
+    item = finding(5, ["cash", "counts"], payment=("PAY/9", 9))
+    e = ledger._entry(item, figure(invoice=[1, 2, 3], payment=[9]), set(), PRIMARY, "open", {"open"}, True, True,
+                      loose={9})
+    assert e["none_on_it"] and e["on_measure"] and ledger.required(e)
+    late = ledger._entry(item, figure(invoice=[1, 2, 3], payment=[9]), set(), PRIMARY, "past_due", {"past_due"},
+                         True, True, loose={9})
+    assert late is None
+
+
 def test_a_problem_on_paid_invoices_with_no_loose_money_stays_out_of_what_is_open():
     settled = finding(2, ["cash", "open"], invoice=("INV/2", 2), payment=("PAY/8", 8))
     assert ledger._entry(settled, figure(invoice=[1, 2, 3]), set(), PRIMARY, "open", {"open"}, True, True,

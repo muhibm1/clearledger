@@ -155,8 +155,10 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
             matched = [p for p in matched if abs(float(p[1] or 0)) >= 0.005]
         # A verified finding on what is open or late whose records carry none of it, but which names money
         # no invoice absorbs (a refund owed back, a receipt applied nowhere), is something the figure misses.
+        # Such money always bears on what is open: it is a credit against it or owed back on top of it.
         none_on_it = (not matched and finding and bool(item.get("verified")) and measure in NONZERO
-                      and on_measure and bool(own["payment"] & set(loose)))
+                      and (on_measure or measure == "open") and bool(own["payment"] & set(loose)))
+        on_measure = on_measure or bool(none_on_it)
         if not matched and not none_on_it:
             return None
         amount, count = round(sum(float(p[1] or 0) for p in matched), 2), len(matched) or len(refs)

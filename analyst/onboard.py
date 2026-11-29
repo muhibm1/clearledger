@@ -92,6 +92,9 @@ SYSTEM = (
     "The field sweep lists records holding a rare value in some field (an archived contact, an odd state, "
     "a rare currency) that still carry open money or open deals; the change history lists money and status "
     "fields changed after a record was committed. Read both for what they mean. "
+    "When a finding is about a kind of record (deposits for work not yet done, credits for an earlier "
+    "year, bills from a supplier), name every record of that kind the rows hold, paid or not, with the "
+    "total over all of them. "
     "Only report what the rows show; never guess at data that is not here. Copy references and amounts "
     "exactly. Every finding comes with one SELECT that returns the records it names with the amounts it "
     "states; code runs it and drops a finding the rows do not bear out."
@@ -200,6 +203,19 @@ GAPS = {
         having abs(sum(o.amount_usd) - d.expected_revenue) > greatest(1, 0.02 * abs(d.expected_revenue))
                or not d.is_won
         order by d.deal_name""",
+    "credit note, and whether the invoice it corrects is in these books": """
+        select s.invoice_ref, pt.partner_name as party, s.invoice_date, s.currency,
+               s.amount_in_invoice_currency as credit, s.reference, s.invoice_origin as origin,
+               (select string_agg(x.invoice_ref || ' dated ' || coalesce(x.invoice_date::text, '?'), '; ')
+                  from staging.stg_invoices x
+                 where x.move_type = 'out_invoice' and x.state = 'posted'
+                   and (s.reference ilike '%%' || x.invoice_ref || '%%' or s.invoice_origin = x.invoice_ref
+                        or exists (select 1 from staging.stg_payments p
+                                    where s.invoice_id = any(p.invoice_ids) and x.invoice_id = any(p.invoice_ids))))
+                   as invoices_it_names_or_shares_a_payment_with
+        from staging.stg_invoices s left join staging.stg_partners pt using (partner_id)
+        where s.move_type = 'out_refund' and s.state = 'posted'
+        order by s.invoice_date, s.invoice_ref""",
     "invoice changed after it was posted": """
         select invoice_ref, customer_name, amount, changed_fields, first_posted_due_date, due_date, first_posted_customer
         from intermediate.int_invoices where changed_after_posting order by invoice_ref""",
