@@ -2,7 +2,7 @@ version: 2
 models:
   - name: revenue_by_customer
     meta: { owner: team/finance, tier: 1, contract: true }
-    description: Billed, paid and still open per customer, in USD. One row per real customer after duplicates are merged.
+    description: Billed, paid and still open per customer, in USD. One row per real customer after duplicates are merged, and per party that paid money in without ever being invoiced (billed 0).
     columns:
       - name: customer_key
         tests: [unique, not_null]

@@ -1,6 +1,6 @@
 """The analyst agent: a LangGraph flow from a plain-English question to a checked answer.
 
-    retrieve ─▶ draft ─▶ execute (check, then run) ─▶ answer ─▶ cite ─▶ remember ─▶ END
+    retrieve ─▶ draft ─▶ execute (check, then run) ─▶ answer ─▶ lineage ─▶ review ─▶ cite ─▶ remember ─▶ END
                   ▲            │                         │
                   ├── repair ──┘   (at most MAX_TRIES)    │
                   ├── lookup ──┘   (at most MAX_LOOKUPS)  │
@@ -12,8 +12,10 @@ retrieve picks the tables, terms and examples the question needs (with `context=
 bare table and column names only). draft writes one query, declines, asks to clarify, or first runs a small
 lookup to find how the data spells a name. execute checks and runs the query (`sql.py`); a failure goes
 back to draft with the reason. answer reads the rows; if it judges the query wrong, its reason goes back
-to draft. review adds caveats; cite checks source references. The checkpointer keeps the conversation per
-thread, so follow-up questions work.
+to draft. lineage lists the records the figure is computed from; review adds caveats, and code adds any
+verified finding inside the figure that the caveats leave out (`ledger.py`); cite checks source references.
+A query that filters out a record a verified finding names goes back to draft once: the figure is the
+books figure. The checkpointer keeps the conversation per thread, so follow-up questions work.
 """
 
 import json
@@ -25,6 +27,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from . import answers
+from . import ledger as ledgers
+from . import lineage as lineages
 from . import review as reviewing
 from . import sql as sqltool
 from .domain import Domain, bare_schema
@@ -93,6 +97,10 @@ class State(TypedDict, total=False):
     review_error: str
     review_checks: list                      # the reviewer's own read-only checks of the books
     hinted: bool                             # the draft was told once that a name it declined on exists
+    figure_records: dict                     # the records the figure is computed from: {kind: sorted ids}
+    lineage: str                             # how they were found: code | model | fallback
+    lineage_sql: str                         # the query that listed them
+    ledger: list                             # known problems inside the figure, each with who disclosed it
 
 
 def existing_entity(dom: Domain, sql: str) -> str:
@@ -170,7 +178,19 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
         retriever = Retriever(documents(dom))
     system = _system(dom) + (" " + LOOKUP_RULE if max_lookups else "")
     fresh = {"attempts": [], "lookups": [], "redrafts": 0, "sources": [], "citations": {}, "caveats": [],
-             "review_error": "", "hinted": False}
+             "review_error": "", "hinted": False, "figure_records": {}, "lineage": "", "lineage_sql": "",
+             "ledger": []}
+    found_names: dict = {}
+
+    def finding_names() -> dict:
+        """What the verified findings name, read once per graph."""
+        if "v" not in found_names:
+            try:
+                with dom.connect() as conn:
+                    found_names["v"] = ledgers.finding_names(conn)
+            except Exception:  # no findings table, or no warehouse: nothing to protect
+                found_names["v"] = {"refs": set(), "ids": {}}
+        return found_names["v"]
 
     def retrieve(state: State) -> dict:
         if not context:
@@ -227,6 +247,13 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
             return {"attempts": state.get("attempts", []) + [{"sql": state["sql"], "error": "NOT RUN. " + advice,
                                                               "advice": True}],
                     "rows": [], "status": "repair"}
+        filters = [] if state["status"] == "lookup" or not dom.issues else answers.negative_filters(state["sql"])
+        hits = answers.excluded_records(state["question"], filters, finding_names()) if filters else []
+        if hits and not any(a.get("books") for a in state.get("attempts", [])):
+            # Said once per question, like the ranking advice: the figure is what the books record.
+            return {"attempts": state.get("attempts", []) + [{"sql": state["sql"], "books": True,
+                                                              "error": "NOT RUN. " + answers.books_advice(hits)}],
+                    "rows": [], "status": "repair"}
         with dom.connect() as conn:
             sqltool.prepare(dom, conn)
             result = sqltool.run(dom, conn, state["sql"])
@@ -237,7 +264,7 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
                     "status": "looked"}
         if not result["ok"]:
             attempts = state.get("attempts", []) + [{"sql": state["sql"], "error": result["error"]}]
-            failed = len([a for a in attempts if not a.get("advice")]) >= max_tries
+            failed = len([a for a in attempts if not a.get("advice") and not a.get("books")]) >= max_tries
             return {"attempts": attempts, "rows": [], "status": "failed" if failed else "repair",
                     "explanation": result["error"] if failed else ""}
         return {"rows": result["rows"], "status": "ran",
@@ -296,14 +323,36 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
                 got = answers.with_identifiers(got, missing)
         return {"status": status, "answer": got, "explanation": out.get("explanation", "")}
 
+    def lineage(state: State) -> dict:
+        """The exact records the answered figure is computed from, by code or one small model call."""
+        if state.get("status") != "answer" or not state.get("sql") or not dom.issues:
+            return {}
+        try:
+            with dom.connect() as conn:
+                return lineages.trace(dom, conn, model, system, state["question"], state["sql"])
+        except Exception:  # the review falls back to the records the answer names
+            return {"figure_records": {}, "lineage": "fallback", "lineage_sql": ""}
+
     def review(state: State) -> dict:
         """Check the books behind the answer and add the caveats a careful analyst would state."""
         if state.get("status") not in ("answer", "not_answerable") or not dom.issues:
             return {}
+        entries: list = []
         try:
             with dom.connect() as conn:
                 found = reviewing.gather(conn, dom.issues, state["question"], state.get("sql", ""),
                                          state.get("rows", []))
+                if state.get("status") == "answer":
+                    try:
+                        entries = ledgers.build(conn, dom.issues, state.get("figure_records") or {},
+                                                found.get("measures") or [], bool(found.get("wide")),
+                                                found.get("behind"),
+                                                outside=not reviewing.cut_to_period(state.get("sql", "")))
+                    except Exception:  # a ledger that cannot be built leaves the review as it was
+                        entries = []
+                        if getattr(conn, "autocommit", True) is False:
+                            conn.rollback()
+                found["ledger_text"] = ledgers.lines(entries)
                 if dom.investigate:
                     def run_check(q):
                         sqltool.prepare(dom, conn)
@@ -311,29 +360,37 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
                     out = reviewing.investigate(
                         conn, dom, review_model or model, system, state["question"], state.get("sql", ""),
                         state.get("rows", []), state.get("answer"), state.get("explanation", ""),
-                        state["status"], found, dom.not_loaded, run_check)
+                        state["status"], found,
+                        dom.not_loaded + reviewing.foreign_references(conn, state["question"]), run_check)
             if not dom.investigate:
-                if not found["issues"] and not found["records"]:
+                if not found["issues"] and not found["records"] and not entries:
                     return {}
                 out = (review_model or model)(system, reviewing.prompt(
                     state["question"], state.get("sql", ""), state.get("rows", []), state.get("answer"),
                     state.get("explanation", ""), found), reviewing.REVIEW_SCHEMA)
         except Exception as exc:  # a failed review never loses the answer; it says so
-            return {"caveats": [], "review_error": f"{type(exc).__name__}: {str(exc)[:200]}"}
-        count, room = reviewing.budget(found.get("verified", 0))
-        caveats = [c for c in out.get("caveats") or [] if isinstance(c, str)][:count]
-        update = {"caveats": caveats, "review_checks": out.get("checks", []),
-                  "explanation": reviewing.merge(state.get("explanation", ""), caveats, room)}
+            caveats, marked = ledgers.enforce(entries, [])
+            return {"caveats": caveats, "ledger": marked, "review_error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                    "explanation": reviewing.join(state.get("explanation", ""), caveats)}
+        caveats = [c for c in out.get("caveats") or [] if isinstance(c, str)]
+        update = {"review_checks": out.get("checks", [])}
         verdict = out.get("status") or "keep"
+        proposed = (out.get("answer") or "").strip()
         if verdict == "not_answerable" and state["status"] == "answer":
             update.update(status="not_answerable", answer=None)
-        elif verdict == "answer" and state["status"] == "not_answerable" and (out.get("answer") or "").strip():
-            update.update(status="answer", answer=out["answer"].strip())
-        elif state["status"] == "answer":
-            # A restated answer keeps every figure the books answer gave, the books figure first.
-            restated = reviewing.revised(state.get("answer"), out.get("answer"))
+        elif verdict == "answer" and state["status"] == "not_answerable" and proposed:
+            update.update(status="answer", answer=proposed)
+        elif state["status"] == "answer" and proposed:
+            # The headline is the books figure. A restatement must start with it and keep every figure the
+            # answer gave; a corrected figure put first goes into a caveat instead.
+            restated = reviewing.revised(state.get("answer"), proposed)
             if restated:
                 update["answer"] = restated
+            elif not reviewing.books_first(state.get("answer"), proposed):
+                caveats.insert(0, reviewing.corrected_line(proposed))
+        caveats, marked = ledgers.enforce(entries, caveats)
+        update.update(caveats=caveats, ledger=marked,
+                      explanation=reviewing.join(state.get("explanation", ""), caveats))
         return update
 
     def cite(state: State) -> dict:
@@ -351,7 +408,7 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
 
     g = StateGraph(State)
     for name, fn in [("retrieve", retrieve), ("draft", draft), ("execute", execute), ("answer", answer),
-                     ("review", review), ("cite", cite), ("remember", remember)]:
+                     ("lineage", lineage), ("review", review), ("cite", cite), ("remember", remember)]:
         g.add_node(name, fn)
     g.add_edge(START, "retrieve")
     g.add_edge("retrieve", "draft")
@@ -361,7 +418,8 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
     g.add_conditional_edges("execute", lambda s: {"repair": "draft", "looked": "draft",
                                                   "failed": "remember"}.get(s["status"], "answer"))
     g.add_conditional_edges("answer", lambda s: "draft" if s["status"] == "redraft"
-                            else ("review" if with_review else "cite"))
+                            else ("lineage" if with_review else "cite"))
+    g.add_edge("lineage", "review")
     g.add_edge("review", "cite")
     g.add_edge("cite", "remember")
     g.add_edge("remember", END)
