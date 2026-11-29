@@ -20,6 +20,10 @@ answer whose figure contained it. Round 4 moves that job from the model to code.
 1. Development uses companies K and L only. Both were scored in round 3 and are no longer unseen.
 2. Two new companies, M and N, are built by separate authors who never see this code or each other's
    work. Each brings 12 kinds of mess that no earlier company had, 100 questions and frozen keys.
+   The platform is loaded after each phase of a company's build, as a platform on a schedule would
+   be, so the warehouse holds the earlier versions of records that were changed later. Earlier rounds
+   loaded once at the end. Both runs below read the same warehouse, history included. (Added
+   2026-11-29, while M and N were still being authored and before any question was read.)
 3. The code is frozen and pushed before either company's questions are read by anyone working on it.
 4. Each company is answered once by two runs:
    - the analyst, as frozen;
