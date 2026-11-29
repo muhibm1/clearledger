@@ -6,6 +6,8 @@
 
 A company runs on Odoo, an open-source ERP (enterprise resource planning: the system that holds orders, invoices and the books) with a CRM built in (the system that tracks customers and deals). Finance wants three answers: what each customer was billed and has paid, who is late and by how much, and whether every deal sales won actually turned into cash. This project answers them, and can show its work for any number. Ask why Northwind Logistics owes $26,835.00, and you get the three invoices and two payments behind it, with their Odoo ids and the exact version of each, plus the note that Northwind exists twice in Odoo and was merged ([example](docs/examples/trace-northwind.txt)).
 
+**Who it is for.** A finance team that wants answers from its own books without writing SQL, and cannot afford a confident wrong number. The safeguards are enforced by code, not by asking a model to behave. Every question runs under a database login that can only read. Every record an answer cites is checked to exist. Any number can be expanded into the records that add up to it. And the problems in the books are searched for before anyone asks a question, so an answer can say what is wrong behind its figure.
+
 **Headline result.** On three companies it had never seen, each built by a separate author who planted kinds of mess in its books that no earlier test company had, the ClearLedger analyst got **267 of 300** finance questions right (89%), with the code frozen first and each company scored once. The three scored 92, 89 and 86. Plain questions were right 104 of 108 times, and 63 of 63 times it correctly said the books do not hold the answer. The misses are on the hardest kind, where the figure is right as booked but a careful analyst must also say what is wrong behind it: 100 of 129. Opus, the strongest model the analyst uses, given the same warehouse and none of the analyst's design, scored 78 and 82 on the two companies it was run on, so the design adds 4 to 11 points. The write-up has every score, the protocol and what changed between rounds: [docs/evidence/blind-companies-2026-11.md](docs/evidence/blind-companies-2026-11.md).
 
 **See it as an engagement.** [`engagement/`](engagement/README.md) wraps this work in a simulated client engagement: discovery, rollout and rollback, security, runbook, handover, a 90-day review and a product feedback memo. `python -m engagement` runs its twelve seeded failures in about 10 seconds, with no database.
@@ -121,7 +123,11 @@ Day-to-day operation, failures and hand-off notes are in the [runbook](docs/runb
 
 ## Scope
 
-Built in two days to show the data side of an ERP engagement end to end: extraction, trust, traceability, reliability, and data a model can be judged and trained on, with a runbook for the team that takes it over. It has run only against a simulated company in a real Odoo. Next would be a second source system (a CRM or accounting export next to Odoo), a harder question set with longer histories, and a fine-tuning run on the train split.
+This shows the data side of an ERP engagement end to end: extraction, trust, traceability, reliability, and an analyst a finance team can question in plain English, with a runbook for the team that takes it over.
+
+What it has and has not been run on: every company here is simulated, but each one lives in a real Odoo 17 and was built through Odoo's own logic, and the platform reaches it only through Odoo's API, the way it would at a client. The demo company is rebuilt from nothing on every push. Eleven more companies (B to L) were built by separate authors to test the platform on books it had not seen. It has not run on a real client's books, and no result here claims that.
+
+Next would be a second source system (a CRM or accounting export next to Odoo) and a first run on real books under a read-only login.
 
 ## License
 
