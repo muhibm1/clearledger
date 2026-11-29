@@ -35,6 +35,18 @@ def test_the_draft_is_checked_once_and_caveats_are_joined_without_a_limit():
     assert out["steps"][1]["after_draft"] and "700" not in plain.RULES
 
 
+def test_the_warehouse_arm_never_reads_the_analysts_onboarding_findings():
+    assert plain.hidden("select * from marts.onboarding_findings")
+    assert plain.hidden('select detail from "marts"."onboarding_findings" where 1 = 1')
+    assert plain.hidden("SELECT * FROM MARTS.ONBOARDING_FINDINGS")
+    assert not plain.hidden("select * from marts.data_issues")
+    wh = plain.Warehouse.__new__(plain.Warehouse)
+    wh.ask = type("A", (), {"query": staticmethod(lambda conn, q: {"ok": True, "rows": []})})
+    wh.conn = None
+    assert wh.run("select * from marts.onboarding_findings") == {"ok": False, "error": "that table is not available"}
+    assert wh.run("select 1")["ok"]
+
+
 def test_the_lookup_limit_is_twelve_and_the_self_check_still_comes():
     books = _Books()
     model = FakeModel([{"action": "lookup", "lookup": f"select {i}"} for i in range(13)]

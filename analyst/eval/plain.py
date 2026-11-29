@@ -16,6 +16,7 @@ import argparse
 import concurrent.futures as cf
 import json
 import os
+import re
 from pathlib import Path
 
 from analyst.model import CommandLineModel, ModelError
@@ -80,10 +81,22 @@ class Warehouse:
             " from information_schema.columns where table_schema in ('marts','intermediate','staging')"
             " group by 1, 2 order by 1, 2").fetchall()
         self.about = ("Each lookup is one PostgreSQL SELECT statement. Tables:\n"
-                      + "\n".join(f"{s}.{t}({cols})" for s, t, cols in rows))
+                      + "\n".join(f"{s}.{t}({cols})" for s, t, cols in rows if f"{s}.{t}" not in HIDDEN))
 
     def run(self, lookup: str):
+        if hidden(lookup):
+            return {"ok": False, "error": "that table is not available"}
         return self.ask.query(self.conn, lookup)
+
+
+# The analyst's own first read of the books: this arm runs without it.
+HIDDEN = {"marts.onboarding_findings"}
+
+
+def hidden(lookup: str) -> bool:
+    """Whether a lookup names a table this arm may not read."""
+    text = (lookup or "").lower().replace('"', "")
+    return any(re.search(rf"\b{re.escape(t.split('.')[1])}\b", text) for t in HIDDEN)
 
 
 class OdooBooks:
