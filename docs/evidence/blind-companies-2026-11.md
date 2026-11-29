@@ -107,6 +107,80 @@ Where the gap is: naming what is wrong behind a figure on a new kind of mess. Th
 disagree most there (on L, 30 of 43 by the model grader, 36 of 43 by the code check), so part of
 the remaining gap is in how a caveat is judged, not only in the answers.
 
+## Round 4: moving the weak step from the model to code (M and N), 2026-11-29
+
+**What the misses had in common.** Every miss on K and L was read again. Most were one thing: the
+onboarding pass had already found the problem in the books, and the review model then left it out
+of an answer whose figure contained it, usually a company-wide total. The rest were a headline
+figure that drifted from the books figure, findings that said a record was odd without saying what
+happened or whose money it was, and a multi-part answer with a part missing.
+
+**What changed.** The fix moves the job from the model to code.
+
+- **Records behind the figure** (`analyst/lineage.py`). After each answer, code rewrites the query to
+  list the invoices, payments, orders and deals the figure is computed from. Where the query is too
+  complex to rewrite, the model writes that list query and code checks it.
+- **The caveat ledger** (`analyst/ledger.py`). Code joins those records to every verified finding and
+  works out how much of the figure each one covers. The review model still writes the caveats, but
+  code then checks that every verified finding inside the figure is named, and adds a line for any
+  that is not. The character budget on caveats is gone.
+- **The books figure is locked.** The headline is what the query returned. A corrected figure goes
+  beside it. A query that quietly leaves out a record a finding calls wrong is sent back once.
+- **A deeper first read.** Each finding must say what happened in order, what it means for which
+  figures, and whose money it is. The pass is also given two things built by code: the records whose
+  flags are unusual and still carry open money, and the history of fields that changed after a
+  record was first loaded (`intermediate.int_record_changes`).
+
+All of it is general. Nothing names a company, a customer or a kind of mess.
+
+**A fairer comparison run.** The plain-model run was also given more than in round 3: every schema
+the analyst may read, no limit on the length of its caveats, twelve lookups instead of ten, and a
+required re-check of its draft against the records. It does not see the onboarding findings. On L,
+as development data, plain Opus went from 82 to 93. That run also read this round's warehouse,
+with the record history in it, so the rise is the fairer setup and the better warehouse together.
+Round 3's gap of 4 to 11 points overstated what the analyst's design adds.
+
+**Protocol.** Written and pushed before the companies existed
+([round-4-protocol.md](round-4-protocol.md)): development on K and L only, two new companies by
+separate authors, code frozen before any question was read, each company answered once by both
+runs, the same grader as round 3 unchanged, and the pooled score reported whatever it was. The
+platform was loaded after each phase of a company's build, as a scheduled platform would be, so the
+warehouse holds the earlier versions of records changed later. Both runs read that same warehouse.
+
+Development scores, same grader: K 89 to 97, L 86 to 99. These are companies the code was tuned on.
+
+The new companies: M, a ship agency in Houston that bills port calls as an advance and a final
+account, in three currencies; and N, an executive search firm in Boston that bills retainers and
+placement fees. Twelve new kinds of mess each, at least three of them made by changing a record
+after it was first entered. Frozen at 6d6729c.
+
+| Company | Run | Plain | Caveat | Cannot tell | Total | Caveat, code check |
+|---|---|---|---|---|---|---|
+| M | analyst | 36/36 | 38/43 | 21/21 | **95** | 43/43 |
+| M | Opus with the warehouse | 36/36 | 36/43 | 20/21 | 92 | 39/43 |
+| N | analyst | 36/36 | 40/43 | 21/21 | **97** | 42/43 |
+| N | Opus with the warehouse | 36/36 | 34/43 | 21/21 | 91 | 38/43 |
+
+**What it adds up to.** Over two companies nobody had seen, the analyst got **192 of 200 (96%)**:
+72/72 plain, 78/86 caveat, 42/42 cannot tell. Plain Opus on the same warehouse got 183 of 200
+(91.5%): 72/72, 70/86, 41/42. No model call failed and nothing was rerun.
+
+How to read the gap. It is 3 points on M and 6 on N: eight caveat questions and one
+"cannot tell" question that plain Opus answered with a figure. One company's score
+moves 3 to 4 points between runs of the same code, so M alone would not show a difference; the
+pooled 9 questions in 200 and the code check (85 of 86 caveat answers naming every point, against
+77 of 86) point the same way. The plain model is strong here partly because of what it is reading:
+the warehouse already holds the detectors' issue list and the record history. The design's gain is
+narrower than round 3 suggested and of a different kind: a known problem cannot be dropped from an
+answer, because code attaches it. On N, code had to add nine caveat lines the review model left
+out; on M, one.
+
+Limits. Two companies, both simulated, both authored by a model working blind. The grader is a
+model too, with a code check beside it. The analyst's eight misses: in four the headline was not
+the books figure (it led with a corrected one, or declined), and in four a caveat point was missing,
+three of them about the same sanctions-blocked payment on M, which the findings described as cash
+not received without saying why it was blocked.
+
 ## What the onboarding pass is
 
 `analyst/onboard.py` does what a person starting on a new client's books does: it reads them end to

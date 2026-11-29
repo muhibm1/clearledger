@@ -3,6 +3,7 @@ the domain's schemas, then the database decides what runs (a read-only role, tra
 non-finance domains also the privacy rule)."""
 
 import datetime as dt
+import re
 import sys
 from decimal import Decimal
 from pathlib import Path
@@ -79,13 +80,16 @@ def prepare(dom, conn) -> None:
         _clearledger().ensure_reader(conn)
 
 
-def run(dom, conn, sql: str) -> dict:
-    """Runs one checked query. Returns {ok, rows, truncated} or {ok: False, error}."""
+def run(dom, conn, sql: str, max_rows: int = MAX_ROWS) -> dict:
+    """Runs one checked query. Returns {ok, rows, truncated} or {ok: False, error}. `max_rows` above the
+    default is for internal queries whose rows no model reads in full."""
     ok, reason, _ = check(sql, dom.schemas)
     if not ok:
         return {"ok": False, "error": reason}
     if dom.executor == "clearledger":
-        return _clearledger().query(conn, sql)
+        cl = _clearledger()
+        out = cl.query(conn, sql) if max_rows == MAX_ROWS else cl.query_capped(conn, sql, max_rows)
+        return with_column_hint(out, sql, dom.columns)
     text = sql.strip().rstrip(";")
     runs = [text]
     if dom.privacy:
@@ -106,14 +110,14 @@ def run(dom, conn, sql: str) -> dict:
             runs = [augmented, text]
     for attempt in runs:
         try:
-            rows = _execute(dom, conn, attempt)
+            rows = _execute(dom, conn, attempt, max_rows)
         except psycopg.Error as exc:
             if attempt is not runs[-1]:
                 continue  # the helper columns did not fit this query: run it as written
             return {"ok": False, "error": f"{type(exc).__name__}: {str(exc).strip().splitlines()[0]}"}
         text = attempt
         break
-    out = {"ok": True, "rows": rows[:MAX_ROWS], "truncated": len(rows) > MAX_ROWS}
+    out = {"ok": True, "rows": rows[:max_rows], "truncated": len(rows) > max_rows}
     if dom.privacy:
         out = apply_privacy(out, dom.privacy, text, dom.columns)
         if out.get("needs_count"):
@@ -121,14 +125,28 @@ def run(dom, conn, sql: str) -> dict:
     return out
 
 
-def _execute(dom, conn, text: str) -> list[dict]:
+def with_column_hint(out: dict, sql: str, columns: dict | None) -> dict:
+    """When a query names a column that does not exist, add the columns of each table it reads, so the
+    next try can use the right name."""
+    error = out.get("error") or ""
+    if out.get("ok", True) or not columns or "column" not in error or "does not exist" not in error:
+        return out
+    text = sql.lower()
+    read = [t for t in columns if re.search(rf"(?<![\w.]){re.escape(t.lower())}(?!\w)", text)]
+    if not read:
+        return out
+    hint = "; ".join(f"{t} has {', '.join(c for c, _ in columns[t])}" for t in read)
+    return {**out, "error": f"{error} ({hint})"}
+
+
+def _execute(dom, conn, text: str, max_rows: int = MAX_ROWS) -> list[dict]:
     """Runs one query under the domain's read-only role and returns its rows."""
     with conn.transaction():
         conn.execute("set transaction read only")
         conn.execute("set local statement_timeout = '5s'")
         conn.execute(f"set local role {dom.reader_role}")
         with conn.cursor() as cur:
-            cur.execute(f"select * from ({text}) q limit {MAX_ROWS + 1}")
+            cur.execute(f"select * from ({text}) q limit {int(max_rows) + 1}")
             cols = [c.name for c in cur.description]
             return [{k: _plain(v) for k, v in zip(cols, r)} for r in cur.fetchall()]
 

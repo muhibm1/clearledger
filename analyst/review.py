@@ -17,15 +17,15 @@ ENTITY_COLUMNS = ("customer_name", "customer_key", "invoice_ref", "deal_name", "
                   "first_posted_customer", "entity_ref")
 # The measure a query reads, from its column names, mapped to the issues' `affects` vocabulary.
 MEASURES = [
-    (r"past_due|late_|days_past|overdue|aging|due_date", "past_due"),
+    (r"past_due|late_|days_past|overdue|(?<!st)aging|due_date", "past_due"),  # not the 'aging' in 'staging'
     (r"\bopen\b|amount_open|total_open|owed|residual", "open"),
     (r"cash|payment|paid", "cash"),
     (r"invoiced|amount\b|billed|amount_in_invoice_currency|avg\(|average", "billed"),
-    (r"deal|order|won|lost|stage|expected_revenue", "deals"),
+    (r"deal|order(?!\s+by\b)|won|lost|stage|expected_revenue", "deals"),  # not the 'order' in 'order by'
     (r"count\(|avg\(|average", "counts"),
 ]
 # A filter on a name or reference names an entity; a filter on a date, a state or a type does not.
-NAME_FILTER = re.compile(r"(?i)\b(\w*(?:name|ref))\s*(?:i?like|=|~\*?)\s*'%?([^'%]{3,})%?'")
+NAME_FILTER = re.compile(r"(?i)\b(\w*(?:name|ref))\)?\s*(?:i?like|=|~\*?)\s*'%?([^'%]{3,})%?'")
 ID_FILTER = re.compile(r"(?i)\b(customer_key|deal_id|invoice_id|partner_id|order_id|payment_id)\s*(?:=|in\s*\()\s*(\d+)")
 ID_NAMES = {
     "customer_key": "select customer_name from intermediate.int_customers where customer_key = %s limit 1",
@@ -122,6 +122,14 @@ def _entities(conn, question: str, sql: str, rows: list[dict], wide: bool) -> se
 def _measures(sql: str) -> set[str]:
     s = (sql or "").lower()
     return {m for pat, m in MEASURES if re.search(pat, s)}
+
+
+PERIOD = re.compile(r"(?i)'\d{4}-\d{2}(?:-\d{2})?'|\bextract\s*\(|\bdate_trunc\s*\(|\bdate_part\s*\(|\binterval\b")
+
+
+def cut_to_period(sql: str) -> bool:
+    """Whether a query keeps only a stretch of time (a month, a year, a date range)."""
+    return bool(PERIOD.search(sql or ""))
 
 
 def _company_wide(sql: str, rows: list[dict]) -> bool:
@@ -300,7 +308,7 @@ def gather(conn, issues_table: str, question: str, sql: str, rows: list[dict]) -
         else:
             lines += [_line(i) for i in items]
     return {"issues": "\n".join(lines[:MAX_ISSUES]), "names": sorted(names), "wide": bool(wide),
-            "verified": len(picked_findings),
+            "verified": len(picked_findings), "behind": behind, "measures": sorted(measures),
             "records": _records(conn, names) if names and not wide else ""}
 
 
@@ -347,6 +355,32 @@ def _records(conn, names: set[str]) -> str:
     return "\n\n".join(out)
 
 
+# A document number a question names: INV/2026/00012, FS-2207, 25-1187.
+QUESTION_REF = re.compile(r"\b[A-Z][A-Z0-9]{0,5}/\d{4}/\d+\b|\b[A-Z]{1,4}-\d{3,}\b|\b\d{2,4}-\d{3,}\b")
+OWN_REF_SQL = """
+    select 1 from staging.stg_invoices where lower(invoice_ref) = %(ref)s
+    union all select 1 from staging.stg_payments where lower(payment_ref) = %(ref)s
+    union all select 1 from staging.stg_orders where lower(order_ref) = %(ref)s limit 1"""
+NAMED_IN_SQL = """
+    select payment_ref from intermediate.int_payments where memo ilike %(like)s
+    union all select invoice_ref from intermediate.int_invoices where reference ilike %(like)s limit 5"""
+
+
+def foreign_references(conn, question: str) -> list[str]:
+    """Documents the question names that are no record in these books, only words in a memo or a
+    reference: what they say and whether they are settled is not held here."""
+    out = []
+    for ref in dict.fromkeys(QUESTION_REF.findall(question or "")):
+        if _q(conn, OWN_REF_SQL, {"ref": ref.lower()}):
+            continue
+        where = [r[0] for r in _q(conn, NAMED_IN_SQL, {"like": f"%{ref}%"}) if r[0]]
+        if where:
+            out.append(f"{ref}, which the question names, is not a record in these books (no invoice, payment "
+                       f"or order carries it); it is only named in the memo or reference of {', '.join(where)}, so "
+                       "what it covers and whether it is settled are not held here")
+    return out
+
+
 def budget(verified: int) -> tuple[int, int]:
     """How many caveats, and how many characters in all, an answer may carry: more verified findings
     inside the figure earn more room, up to MAX_CAVEATS and MAX_ROOM."""
@@ -355,15 +389,56 @@ def budget(verified: int) -> tuple[int, int]:
 
 
 def prompt(question: str, sql: str, rows: list[dict], answer, explanation: str, found: dict) -> str:
-    """The reviewer's prompt: the answer, the issues and records behind it, and the rules with its budget."""
-    count, room = budget(found.get("verified", 0))
+    """The reviewer's prompt: the answer, the issues and records behind it, and the rules. With a ledger
+    (`ledger_text`), the problems inside the figure come first and there is no budget in characters;
+    without one, the rules carry the old budget."""
     shown = json.dumps(rows[:30], default=str)
-    return (f"QUESTION\n{question}\n\nQUERY\n{sql}\n\nRESULT ({len(rows)} rows)\n{shown}\n\n"
-            f"ANSWER GIVEN\n{json.dumps(answer, default=str)}\n{explanation}\n\n"
-            f"ISSUES FOUND IN THE BOOKS ({'company-wide figure: all issues inside the measure' if found['wide'] else 'touching what the answer names'})\n"
-            f"{found['issues'] or '(none)'}\n\n"
-            + (f"RECORDS BEHIND THE ANSWER\n{found['records']}\n\n" if found.get("records") else "")
+    head = (f"QUESTION\n{question}\n\nQUERY\n{sql}\n\nRESULT ({len(rows)} rows)\n{shown}\n\n"
+            f"ANSWER GIVEN\n{json.dumps(answer, default=str)}\n{explanation}\n\n")
+    records = f"RECORDS BEHIND THE ANSWER\n{found['records']}\n\n" if found.get("records") else ""
+    if "ledger_text" in found:
+        others = "\n".join(x for x in (found.get("issues") or "").splitlines() if not x.startswith("- [verified finding"))
+        return (head + f"THE LEDGER: KNOWN PROBLEMS IN THE RECORDS BEHIND THIS FIGURE, BY RECORD ID\n"
+                f"{found['ledger_text'] or '(none)'}\n\n"
+                f"OTHER ISSUES THE DETECTORS FOUND ({'company-wide figure' if found['wide'] else 'touching what the answer names'})\n"
+                f"{others or '(none)'}\n\n" + records
+                + REVIEW_RULES.replace(BUDGET_RULE, LEDGER_WRITE) + " " + LEDGER_RULES)
+    count, room = budget(found.get("verified", 0))
+    return (head + f"ISSUES FOUND IN THE BOOKS ({'company-wide figure: all issues inside the measure' if found['wide'] else 'touching what the answer names'})\n"
+            f"{found['issues'] or '(none)'}\n\n" + records
             + REVIEW_RULES.format(count=count, room=room))
+
+
+BUDGET_RULE = "Write at most {count} caveats, together under {room} characters (a reader takes in no more), "
+LEDGER_WRITE = "Write at most 14 caveats, each under 400 characters, "
+LEDGER_RULES = (
+    "The ledger lists, by record id, every known problem whose records sit inside this figure and how much "
+    "of the figure they are. Every entry marked MUST DISCLOSE needs a caveat that names at least one of its "
+    "records exactly as the ledger writes it; code checks this and adds a plain line for any you leave out, "
+    "so leave none out. Optional entries are yours to judge. For each problem say what happened, in order, "
+    "with dates and references (an amount added to the order after its invoice; a deal won and then moved "
+    "back to an open stage), and whose money it really is when the records say so: a memo or reference "
+    "naming another company's invoice means the money is that company's, so say so plainly, never 'may'. "
+    "For a count, sum, rate or ranking, give the figure without EACH problem separately, worked out from "
+    "the records (for example 'without the two supplier purchases: 81 won of 100, 81.00%'), before any "
+    "all-in corrected figure. An entry whose records carry none of this figure is money the figure leaves "
+    "out (owed back to us with no invoice, a receipt applied to nothing): say what it is and whose it is. "
+    "An entry outside this figure is a problem on the same measure in records the figure does not count: "
+    "mention it when the figure leaves out something that belongs in it (a deal won and moved back to an "
+    "open stage, an order whose total grew after it was invoiced), not when a period or a filter the "
+    "question asked for rightly leaves it out. "
+    "The headline stays the books figure: a restated answer must start with the "
+    "figure the answer gave, and a corrected figure goes after it or in a caveat."
+)
+
+
+def join(explanation: str, caveats: list[str]) -> str:
+    """The explanation's first sentence with every caveat after it."""
+    caveats = [c.strip() for c in caveats or [] if c and c.strip()]
+    if not caveats:
+        return explanation
+    first = re.split(r"(?<=[.!?])\s+", (explanation or "").strip(), maxsplit=1)[0][:220]
+    return first + " Caveat: " + " ".join(caveats)
 
 
 CAVEAT_ROOM = 470  # the room with no verified finding inside the figure: about 700 characters with the first sentence
@@ -374,10 +449,39 @@ MAX_CAVEATS = 8
 CAVEAT_MAX = 300  # one caveat longer than this is a runaway, not a caveat
 
 
+REFERENCE = re.compile(r"\b[A-Z]{1,}[A-Z0-9]*/\d{4}/\d+\b|\b[A-Z]{1,3}\d{4,}\b|\b[A-Z]+-\d+\b|\b\d{4}-\d{2}-\d{2}\b")
+NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def first_number(value) -> float | None:
+    """The first figure in an answer, reading past record references and dates."""
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    text = REFERENCE.sub(" ", re.sub(r"(?<=\d),(?=\d{3})", "", text))
+    m = NUMBER.search(text)
+    return float(m.group(0)) if m else None
+
+
+def books_first(answer, proposed: str) -> bool:
+    """Whether a restated answer starts with the books figure: its first number is the answer's first."""
+    books, said = first_number(answer), first_number(proposed or "")
+    return books is None or (said is not None and abs(said - books) < 0.006)
+
+
+def corrected_line(proposed: str) -> str:
+    """A restated answer that did not lead with the books figure, as a caveat: 'Without ...: X'."""
+    text = (proposed or "").strip().rstrip(".")
+    m = re.match(r"(?i)^\$?(-?[\d,]+(?:\.\d+)?%?)\s+(?:\w+\s+){0,3}?(without|excluding|less|net of|leaving out)\s+(.+)$",
+                 text)
+    if m:
+        return f"{m.group(2).capitalize()} {m.group(3)}: {m.group(1)}."
+    return f"Corrected figure, not the books figure: {text}."
+
+
 def revised(answer, proposed: str):
-    """The reviewer's restated answer, used only when it keeps every number the original answer gave."""
+    """The reviewer's restated answer, used only when it starts with the books figure and keeps every
+    number the original answer gave."""
     proposed = (proposed or "").strip()
-    if not proposed:
+    if not proposed or not books_first(answer, proposed):
         return None
     flat = re.sub(r"(?<=\d),(?=\d{3})", "", proposed)
     numbers = re.findall(r"-?\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d{3})", "", json.dumps(answer, default=str)))
@@ -440,13 +544,22 @@ INVESTIGATE_RULES = (
     "breaking it down by customer (and by currency where amounts are involved) to see what drives it: one "
     "customer whose records behave unlike everyone else's (many tiny deals, an amount far out of line, a "
     "different currency) qualifies the figure, and the answer should give it with and without that part. "
+    "When the figure is a count, sum, rate or ranking and problems sit inside it, use a check to compute "
+    "the figure without each problem separately, from the records, so each caveat can give it. "
+    "The change history (intermediate.int_record_changes) shows money and status fields changed after a "
+    "record was committed; use it to say what happened in order. "
     "Read references and memos for what they say. Check only what bears on this answer. When "
     "you have seen enough, give action 'final'. "
     "Status: keep the drafted status unless the checks show otherwise. Use 'answer' only when the drafted "
-    "reply declined but the warehouse holds the figure (give it in 'answer' with its caveats); use "
-    "'not_answerable' when the question asks for something the warehouse does not hold at all (what "
-    "actually reached the bank, what a customer intended, a date or rate no field records, a reason no note "
-    "states): then say in the caveats what is missing and what the books do show."
+    "reply declined but the warehouse holds the figure in its own fields (give it in 'answer' with its "
+    "caveats). A figure that needs records sorted into a group no field records (an industry, a crop, a "
+    "product or customer type), by reading words in names, references or memos, is not held: keep a "
+    "decline, and decline an answer built that way. Use 'not_answerable' when the question asks for "
+    "something the warehouse does not hold at all (what actually reached the bank, what a customer "
+    "intended, a date or rate no field records, a reason no note states, a document that is not a record "
+    "in these books and is only named in a memo or reference, such as another company's invoice or one "
+    "from a year before the books start): then say in the caveats what is missing and what the books do "
+    "show."
 )
 
 

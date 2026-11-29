@@ -39,6 +39,17 @@ FINDING_PROPS = {
     "detail": {"type": "string",
                "description": "One or two plain sentences: what is wrong, the records and amounts exactly as "
                               "the rows give them, and what it means for a figure built on them."},
+    "what_happened": {"type": "string",
+                      "description": "The facts in the order they happened, with dates and record references "
+                                     "(for example: the order was confirmed at 13,580 on 2026-07-01, invoiced "
+                                     "in full on 2026-07-20, and raised to 22,640 on 2026-08-02)."},
+    "means": {"type": "string",
+              "description": "Which figures it makes misleading (billed, open, past due, cash, pipeline), by "
+                             "how much, and what the figure is without it."},
+    "whose": {"type": "string",
+              "description": "When the money or obligation belongs to someone other than where it is booked "
+                             "(a lender, a sister company, a tax authority, a supplier, another customer), who "
+                             "it belongs to, as the records state it; else empty."},
     "check_sql": {"type": "string",
                   "description": "One read-only PostgreSQL SELECT over the marts, intermediate and staging "
                                  "schemas that returns the rows proving this finding: every record it names, "
@@ -72,6 +83,18 @@ SYSTEM = (
     "late, cash, deals, counts). Skip what the detectors already list unless you can add what it means. "
     "Each row shows the amounts of the records it links to: compare a record with those amounts, never "
     "assume two linked records agree, and when two of them disagree say which record holds which amount. "
+    "Go past saying a record is odd: say what happened, in order, with dates and references (the amount "
+    "added to the order after its invoice; the deal won and then moved back to an open stage; the customer "
+    "archived while its deals are still open); which figures it makes misleading and what each is without "
+    "it; and whose money it really is when that is not the party it is booked to. Commit where the records "
+    "state the fact: a memo or reference naming another company's invoice means the money belongs to that "
+    "company, so say so; never write 'may be' or 'possibly' when a memo, reference or record states it. "
+    "The field sweep lists records holding a rare value in some field (an archived contact, an odd state, "
+    "a rare currency) that still carry open money or open deals; the change history lists money and status "
+    "fields changed after a record was committed. Read both for what they mean. "
+    "When a finding is about a kind of record (deposits for work not yet done, credits for an earlier "
+    "year, bills from a supplier), name every record of that kind the rows hold, paid or not, with the "
+    "total over all of them. "
     "Only report what the rows show; never guess at data that is not here. Copy references and amounts "
     "exactly. Every finding comes with one SELECT that returns the records it names with the amounts it "
     "states; code runs it and drops a finding the rows do not bear out."
@@ -180,6 +203,19 @@ GAPS = {
         having abs(sum(o.amount_usd) - d.expected_revenue) > greatest(1, 0.02 * abs(d.expected_revenue))
                or not d.is_won
         order by d.deal_name""",
+    "credit note, and whether the invoice it corrects is in these books": """
+        select s.invoice_ref, pt.partner_name as party, s.invoice_date, s.currency,
+               s.amount_in_invoice_currency as credit, s.reference, s.invoice_origin as origin,
+               (select string_agg(x.invoice_ref || ' dated ' || coalesce(x.invoice_date::text, '?'), '; ')
+                  from staging.stg_invoices x
+                 where x.move_type = 'out_invoice' and x.state = 'posted'
+                   and (s.reference ilike '%%' || x.invoice_ref || '%%' or s.invoice_origin = x.invoice_ref
+                        or exists (select 1 from staging.stg_payments p
+                                    where s.invoice_id = any(p.invoice_ids) and x.invoice_id = any(p.invoice_ids))))
+                   as invoices_it_names_or_shares_a_payment_with
+        from staging.stg_invoices s left join staging.stg_partners pt using (partner_id)
+        where s.move_type = 'out_refund' and s.state = 'posted'
+        order by s.invoice_date, s.invoice_ref""",
     "invoice changed after it was posted": """
         select invoice_ref, customer_name, amount, changed_fields, first_posted_due_date, due_date, first_posted_customer
         from intermediate.int_invoices where changed_after_posting order by invoice_ref""",
@@ -266,6 +302,99 @@ def gap_rows(conn, say=print) -> list[str]:
     return out
 
 
+# The field sweep: for each table, its key and reference columns, the section it joins, and how a record
+# links to money still open or deals still open.
+SWEEP = {
+    "staging.stg_partners": ("partner_name", "customers", """
+        (select coalesce(sum(i.amount_open), 0) from intermediate.int_invoices i where i.partner_id = t.partner_id),
+        (select count(*) from staging.stg_deals d where d.partner_id = t.partner_id and not d.is_won and not d.is_lost)"""),
+    "staging.stg_deals": ("deal_name", "deals and orders", """
+        (select coalesce(sum(i.amount_open), 0) from intermediate.int_invoices i where i.deal_id = t.deal_id),
+        case when not t.is_won and not t.is_lost then 1 else 0 end"""),
+    "staging.stg_orders": ("order_ref", "deals and orders", """
+        (select coalesce(sum(i.amount_open), 0) from intermediate.int_invoices i where i.invoice_id = any(t.invoice_ids)),
+        (select count(*) from staging.stg_deals d where d.deal_id = t.deal_id and not d.is_won and not d.is_lost)"""),
+    "staging.stg_invoices": ("invoice_ref", "invoices", """
+        (select coalesce(sum(i.amount_open), 0) from intermediate.int_invoices i where i.invoice_id = t.invoice_id),
+        0"""),
+    "staging.stg_payments": ("payment_ref", "payments", """
+        case when cardinality(t.invoice_ids) = 0 then coalesce(t.amount, 0) else
+            (select coalesce(sum(i.amount_open), 0) from intermediate.int_invoices i where i.invoice_id = any(t.invoice_ids)) end,
+        0"""),
+}
+SWEEP_SHARE = 0.10  # a value on fewer than this share of rows is a minority
+SWEEP_VALUES = 12  # a text column with more distinct values than this is not a category
+SWEEP_ROWS = 30  # records listed per column
+NOT_CATEGORY = re.compile(r"(?i)(_ids?|_key|_ref|name|email|memo|reference|origin|_at|_date|_on|version)$")
+
+
+def field_sweep(conn, say=print) -> dict[str, list[str]]:
+    """Records holding a rare value in a boolean or low-cardinality column that still carry open money or
+    open deals, by the section they belong with. Columns are read from the catalog, not named here."""
+    out: dict[str, list[str]] = {}
+    for table, (ref, section, linked) in SWEEP.items():
+        schema, name = table.split(".")
+        try:
+            with conn.cursor() as cur:
+                cur.execute("select column_name, data_type from information_schema.columns "
+                            "where table_schema = %s and table_name = %s order by ordinal_position", (schema, name))
+                cols = [(c, t) for c, t in cur.fetchall()
+                        if t == "boolean" or (t in ("text", "character varying") and not NOT_CATEGORY.search(c))]
+                for col, kind in cols:
+                    cur.execute(f'select "{col}"::text, count(*) from {table} where "{col}" is not null group by 1')
+                    counts = cur.fetchall()
+                    total = sum(n for _, n in counts)
+                    if len(counts) < 2 or (kind != "boolean" and len(counts) > SWEEP_VALUES):
+                        continue
+                    for value, n in counts:
+                        if n >= SWEEP_SHARE * total:
+                            continue
+                        cur.execute(f'select x.ref, x.open_usd, x.open_deals from (select t."{ref}" as ref, '
+                                    f'{linked.strip()} from {table} t where t."{col}"::text = %s) '
+                                    f'x(ref, open_usd, open_deals) where x.open_usd <> 0 or x.open_deals > 0 '
+                                    f'order by abs(x.open_usd) desc limit {SWEEP_ROWS}', (value,))
+                        for rec, open_usd, open_deals in cur.fetchall():
+                            out.setdefault(section, []).append(json.dumps(
+                                {"sweep": f"{name}.{col} is {value} on {n} of {total} rows", "record": rec,
+                                 "open_usd": float(open_usd or 0), "open_deals": int(open_deals or 0)},
+                                separators=(",", ":")))
+        except Exception as exc:  # a warehouse without one of these tables still gets the others
+            say(f"  field sweep of {table} skipped ({type(exc).__name__})")
+            if not conn.autocommit:
+                conn.rollback()
+    return out
+
+
+CHANGES_SQL = """
+    select kind, reference, field, old_value, new_value, old_state, old_version_at::date as was,
+           new_version_at::date as changed_on
+    from intermediate.int_record_changes
+    where after_confirmed or field = 'active'
+    order by kind, reference, new_version_at
+    limit 600"""
+
+
+CHANGES = "what changed after it was first recorded"
+SOURCES = {
+    "reconciliation gaps": "code-built reconciliation checks, one gap per row",
+    CHANGES: "intermediate.int_record_changes: money and status fields changed after the record was committed "
+             "(posted, confirmed, won or lost), and contacts archived or restored, one change per row" + CHANGES_SQL,
+}
+SWEEP_SOURCE = ("Rows with a 'sweep' key come from the field sweep: a rare value in one field of a record that "
+                "still has open money (open_usd) or open deals.")
+
+
+def change_rows(conn, say=print) -> list[str]:
+    """The change-history section, or nothing when the warehouse has no change model."""
+    try:
+        return _rows(conn, CHANGES_SQL)
+    except Exception as exc:
+        say(f"  change history skipped ({type(exc).__name__})")
+        if not conn.autocommit:
+            conn.rollback()
+        return []
+
+
 KNOWN_SQL = """
     select 'invoice', s.invoice_id, s.invoice_ref, c.customer_key from staging.stg_invoices s
       left join intermediate.int_customers c using (partner_id)
@@ -300,9 +429,25 @@ def valid(finding: dict, known) -> dict | None:
     affects = [a for a in (finding.get("affects") or []) if a in AFFECTS] or ["counts"]
     out = {"refs": refs, "customer": (finding.get("customer") or "").strip(), "affects": affects,
            "amount": float(finding.get("amount") or 0), "detail": detail}
+    for k in DEPTH:
+        if isinstance(finding.get(k), str) and finding[k].strip():
+            out[k] = finding[k].strip()
     if (finding.get("check_sql") or "").strip():
         out["check_sql"] = finding["check_sql"].strip()
     return out
+
+
+DEPTH = {"what_happened": "What happened", "means": "What it means", "whose": "Whose money it is"}
+
+
+def full_detail(finding: dict) -> str:
+    """The detail with what happened, what it means and whose money it is after it, as every reader of
+    the findings table sees it."""
+    parts = [finding.get("detail", "").strip()]
+    for k, label in DEPTH.items():
+        if finding.get(k):
+            parts.append(f"{label}: {finding[k].rstrip('.')}.")
+    return " ".join(p for p in parts if p)
 
 
 def typed_records(refs: list[str], known: dict) -> list[dict]:
@@ -403,7 +548,10 @@ def verify(finding: dict, rows: list[dict], known=None) -> tuple[bool, list[str]
         strict = not kinds or bool(kinds & set(STRICT_KINDS))
         if strict and ref.strip().lower() not in text:
             missing.append(ref)
-    amounts = stated_amounts(finding.get("detail", ""), finding.get("refs") or [])
+    # The facts a finding states are checked; what it means (a figure without it) is a sum over more
+    # records than the check returns, and who the money belongs to is a reading.
+    stated = " ".join(x for x in (finding.get("detail", ""), finding.get("what_happened", "")) if x)
+    amounts = stated_amounts(stated, finding.get("refs") or [])
     if finding.get("amount"):
         amounts.append(float(finding["amount"]))
     for a in amounts:
@@ -439,7 +587,7 @@ def rewrite(conn, dom, model, failed: list[dict], known, say=print, schema: str 
     if not failed:
         return []
     shown = "\n\n".join(
-        f"[{n}] FINDING: {json.dumps({k: f[k] for k in ('refs', 'customer', 'amount', 'detail')}, default=str)}\n"
+        f"[{n}] FINDING: {json.dumps({k: f[k] for k in ('refs', 'customer', 'amount', 'detail', *DEPTH) if k in f}, default=str)}\n"
         f"CHECK: {f.get('check_sql') or '(none)'}\n"
         + (f"CHECK FAILED: {f['error']}\n" if f.get("error") else "")
         + f"ROWS: {_shown(f['rows'])}\nNOT IN THE ROWS: {', '.join(f['missing'])}"
@@ -521,7 +669,7 @@ def _store(conn, findings: list[dict], known) -> None:
                 "affects, detail, records, invoice_ids, payment_ids, order_ids, deal_ids, customer_keys, check_sql, "
                 "verified) values ('onboarding_finding', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true)",
                 (",".join(kinds) or "record", ", ".join(f["refs"]), keys[0] if len(keys) == 1 else None,
-                 f["customer"], f["amount"], f["affects"], f["detail"],
+                 f["customer"], f["amount"], f["affects"], full_detail(f),
                  json.dumps([{k: r[k] for k in ("kind", "id", "ref")} for r in recs]),
                  ids["invoice"], ids["payment"], ids["order"], ids["deal"], keys, f.get("check_sql")))
 
@@ -535,14 +683,18 @@ def run(dom, model, say=print, trace_path: str | None = None) -> list[dict]:
         detected = "\n".join(r for r in _rows(conn, f"select issue_type, left(detail, 160) as detail from {dom.issues} "
                                                      "order by issue_type") [:150]) if dom.issues else ""
         sections = {name: _rows(conn, sql) for name, sql in SECTIONS.items()}
+        for name, rows in field_sweep(conn, say).items():
+            sections[name] = sections.get(name, []) + rows
         sections["reconciliation gaps"] = gap_rows(conn, say)
+        sections[CHANGES] = change_rows(conn, say)
         findings: list[dict] = []
         totals = {"written": 0, "verified": 0, "rewritten": 0}
         trace: list = []
         for name, rows in sections.items():
             for n, part in enumerate(_parts(rows), 1):
                 kept, counts = read_section(conn, dom, model, name, part, n, detected, known, say, trace, schema,
-                                            SECTIONS.get(name, "code-built reconciliation checks, one gap per row"))
+                                            (SOURCES.get(name) or SECTIONS.get(name, ""))
+                                            + ("\n" + SWEEP_SOURCE if any(r.startswith('{"sweep"') for r in part) else ""))
                 findings += kept
                 for k in totals:
                     totals[k] += counts[k]
