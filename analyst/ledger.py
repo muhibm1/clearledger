@@ -125,8 +125,11 @@ def _resolve(conn, issues: list[dict]) -> None:
 
 
 def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: list[tuple], measure: str | None,
-           measures: set, wide: bool, located: bool) -> dict | None:
-    """One ledger entry for a finding or detector row, or None when it does not touch the figure."""
+           measures: set, wide: bool, located: bool, loose: set = frozenset(), outside_ok: bool = False) -> dict | None:
+    """One ledger entry for a finding or detector row, or None when it does not touch the figure.
+
+    `loose` holds the payments no invoice absorbs (refunds paid out, receipts applied to nothing);
+    `outside_ok` lists, for a company-wide figure not cut to a period, verified problems it does not count."""
     own = {k: set(item.get(reviewing.FINDING_ID_COLUMNS[k]) or []) for k in KINDS}
     on_measure = not measures or bool(set(item.get("affects") or []) & set(measures))
     finding = item.get("issue_type") == "onboarding_finding"
@@ -141,6 +144,7 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
         hit["customer"] = own["customer"] & figure["customer"]
         refs = [by_id.get(("customer", k)) or item.get("customer_name") or str(k) for k in sorted(hit["customer"])]
     inside = bool(via) and located
+    none_on_it = outside = False
     if via and primary:
         matched = [p for p in primary
                    if (via == "customer" and p[2] in hit["customer"])
@@ -149,15 +153,25 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
                    or set(p[6] or []) & hit["payment"]]
         if measure in NONZERO:
             matched = [p for p in matched if abs(float(p[1] or 0)) >= 0.005]
-        if not matched:
+        # A verified finding on what is open or late whose records carry none of it, but which names money
+        # no invoice absorbs (a refund owed back, a receipt applied nowhere), is something the figure misses.
+        none_on_it = (not matched and finding and bool(item.get("verified")) and measure in NONZERO
+                      and on_measure and bool(own["payment"] & set(loose)))
+        if not matched and not none_on_it:
             return None
-        amount, count = round(sum(float(p[1] or 0) for p in matched), 2), len(matched)
+        amount, count = round(sum(float(p[1] or 0) for p in matched), 2), len(matched) or len(refs)
     elif via:
         amount, count = None, len(refs)
     elif (not wide and own["customer"] & customer_level and on_measure) or (wide and not located and on_measure):
         # Today's join: a finding on the customer an answer is about, or any finding on a company-wide
         # measure when the figure's own records are unknown. Shown to the reviewer, never enforced.
         via, refs = "customer" if not wide else "measure", _split_refs(item.get("entity_ref") or "")
+        amount, count, inside = None, len(refs), False
+    elif outside_ok and wide and located and finding and item.get("verified") and on_measure and measures:
+        # A company-wide figure whose records are known: a verified problem on its measure that none of
+        # them carry may be something the figure leaves out (a deal won and moved back to an open stage).
+        # Shown to the reviewer, never enforced: a period or a filter may rightly leave it out.
+        via, refs, outside = "outside", _split_refs(item.get("entity_ref") or ""), True
         amount, count, inside = None, len(refs), False
     else:
         return None
@@ -166,14 +180,22 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
             "type": item.get("issue_type"), "refs": [r for r in dict.fromkeys(refs) if r],
             "customer": item.get("customer_name") or "", "overlap_amount": amount, "overlap_count": count,
             "detail": (item.get("detail") or "").strip(), "on_measure": on_measure,
-            "verified": bool(item.get("verified")) if finding else False, "inside": inside, "via": via}
+            "verified": bool(item.get("verified")) if finding else False, "inside": inside, "via": via,
+            "none_on_it": bool(none_on_it), "outside": outside}
 
 
-def build(conn, issues_table: str, figure_records: dict | None, measures, wide: bool, behind: dict | None = None) -> list[dict]:
+LOOSE_SQL = """select payment_id from intermediate.int_payments where payment_id = any(%(ids)s)
+    and (payment_type = 'outbound' or coalesce(cardinality(invoice_ids), 0) = 0)"""
+
+
+def build(conn, issues_table: str, figure_records: dict | None, measures, wide: bool, behind: dict | None = None,
+          outside: bool = False) -> list[dict]:
     """Every finding and detector row whose records sit inside the figure, most material first.
 
     `figure_records` comes from lineage; when it is empty the records the answer names (`behind`, from
-    review.answer_records) stand in, as before. A non-wide answer also takes one hop out from its records."""
+    review.answer_records) stand in, as before. A non-wide answer also takes one hop out from its records.
+    `outside` also lists, as optional entries, verified problems on the measure that the figure does not
+    count (for a company-wide figure not cut to a period)."""
     measures = set(measures or [])
     figure = _ids(figure_records)
     located = any(figure.values())
@@ -191,7 +213,9 @@ def build(conn, issues_table: str, figure_records: dict | None, measures, wide: 
     _resolve(conn, issues)
     measure = _measure(measures, figure)
     primary = _amounts(conn, measure, figure)
-    out = [e for e in (_entry(i, figure, customer_level, primary, measure, measures, wide, located)
+    paid_out = sorted({p for f in findings for p in f.get(reviewing.FINDING_ID_COLUMNS["payment"]) or []})
+    loose = {r[0] for r in reviewing._q(conn, LOOSE_SQL, {"ids": paid_out})} if paid_out and measure in NONZERO else set()
+    out = [e for e in (_entry(i, figure, customer_level, primary, measure, measures, wide, located, loose, outside)
                        for i in findings + issues) if e]
     out += changes(conn, figure, measures) if located else []
     out.sort(key=lambda e: (not required(e), not e["verified"], -abs(e["overlap_amount"] or 0)))
@@ -278,6 +302,8 @@ def _refs_text(refs: list[str]) -> str:
 
 
 def _share(e: dict) -> str:
+    if e.get("none_on_it"):
+        return "its records carry none of this figure"
     if e.get("overlap_amount") is not None:
         return f"{money(e['overlap_amount'])} of this figure"
     n = e.get("overlap_count") or 0
@@ -348,7 +374,8 @@ def lines(entries: list[dict], limit: int = 40) -> str:
     for e in entries[:limit]:
         tag = "MUST DISCLOSE, verified finding" if required(e) else (
             "optional, " + ("verified finding" if e["verified"] else str(e["type"]).replace("_", " "))
-            + ("" if e["on_measure"] else ", other measure") + ("" if e["inside"] else ", not shown to be inside"))
+            + ("" if e["on_measure"] else ", other measure")
+            + ("" if e["inside"] else ", outside this figure" if e.get("outside") else ", not shown to be inside"))
         where = (f"inside this figure: {_refs_text(e['refs'])}, {_share(e).replace(' of this figure', ' of it')}"
                  if e["inside"] else f"records: {_refs_text(e['refs'])}")
         out.append(f"- [{tag}] {where}. {trim(e['detail'], 600)}")

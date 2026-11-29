@@ -124,6 +124,14 @@ def _measures(sql: str) -> set[str]:
     return {m for pat, m in MEASURES if re.search(pat, s)}
 
 
+PERIOD = re.compile(r"(?i)'\d{4}-\d{2}(?:-\d{2})?'|\bextract\s*\(|\bdate_trunc\s*\(|\bdate_part\s*\(|\binterval\b")
+
+
+def cut_to_period(sql: str) -> bool:
+    """Whether a query keeps only a stretch of time (a month, a year, a date range)."""
+    return bool(PERIOD.search(sql or ""))
+
+
 def _company_wide(sql: str, rows: list[dict]) -> bool:
     filtered = NAME_FILTER.search(sql or "") or ID_FILTER.search(sql or "")
     return not filtered or len(rows) > 5
@@ -347,6 +355,32 @@ def _records(conn, names: set[str]) -> str:
     return "\n\n".join(out)
 
 
+# A document number a question names: INV/2026/00012, FS-2207, 25-1187.
+QUESTION_REF = re.compile(r"\b[A-Z][A-Z0-9]{0,5}/\d{4}/\d+\b|\b[A-Z]{1,4}-\d{3,}\b|\b\d{2,4}-\d{3,}\b")
+OWN_REF_SQL = """
+    select 1 from staging.stg_invoices where lower(invoice_ref) = %(ref)s
+    union all select 1 from staging.stg_payments where lower(payment_ref) = %(ref)s
+    union all select 1 from staging.stg_orders where lower(order_ref) = %(ref)s limit 1"""
+NAMED_IN_SQL = """
+    select payment_ref from intermediate.int_payments where memo ilike %(like)s
+    union all select invoice_ref from intermediate.int_invoices where reference ilike %(like)s limit 5"""
+
+
+def foreign_references(conn, question: str) -> list[str]:
+    """Documents the question names that are no record in these books, only words in a memo or a
+    reference: what they say and whether they are settled is not held here."""
+    out = []
+    for ref in dict.fromkeys(QUESTION_REF.findall(question or "")):
+        if _q(conn, OWN_REF_SQL, {"ref": ref.lower()}):
+            continue
+        where = [r[0] for r in _q(conn, NAMED_IN_SQL, {"like": f"%{ref}%"}) if r[0]]
+        if where:
+            out.append(f"{ref}, which the question names, is not a record in these books (no invoice, payment "
+                       f"or order carries it); it is only named in the memo or reference of {', '.join(where)}, so "
+                       "what it covers and whether it is settled are not held here")
+    return out
+
+
 def budget(verified: int) -> tuple[int, int]:
     """How many caveats, and how many characters in all, an answer may carry: more verified findings
     inside the figure earn more room, up to MAX_CAVEATS and MAX_ROOM."""
@@ -387,7 +421,13 @@ LEDGER_RULES = (
     "naming another company's invoice means the money is that company's, so say so plainly, never 'may'. "
     "For a count, sum, rate or ranking, give the figure without EACH problem separately, worked out from "
     "the records (for example 'without the two supplier purchases: 81 won of 100, 81.00%'), before any "
-    "all-in corrected figure. The headline stays the books figure: a restated answer must start with the "
+    "all-in corrected figure. An entry whose records carry none of this figure is money the figure leaves "
+    "out (owed back to us with no invoice, a receipt applied to nothing): say what it is and whose it is. "
+    "An entry outside this figure is a problem on the same measure in records the figure does not count: "
+    "mention it when the figure leaves out something that belongs in it (a deal won and moved back to an "
+    "open stage, an order whose total grew after it was invoiced), not when a period or a filter the "
+    "question asked for rightly leaves it out. "
+    "The headline stays the books figure: a restated answer must start with the "
     "figure the answer gave, and a corrected figure goes after it or in a caveat."
 )
 
@@ -511,10 +551,15 @@ INVESTIGATE_RULES = (
     "Read references and memos for what they say. Check only what bears on this answer. When "
     "you have seen enough, give action 'final'. "
     "Status: keep the drafted status unless the checks show otherwise. Use 'answer' only when the drafted "
-    "reply declined but the warehouse holds the figure (give it in 'answer' with its caveats); use "
-    "'not_answerable' when the question asks for something the warehouse does not hold at all (what "
-    "actually reached the bank, what a customer intended, a date or rate no field records, a reason no note "
-    "states): then say in the caveats what is missing and what the books do show."
+    "reply declined but the warehouse holds the figure in its own fields (give it in 'answer' with its "
+    "caveats). A figure that needs records sorted into a group no field records (an industry, a crop, a "
+    "product or customer type), by reading words in names, references or memos, is not held: keep a "
+    "decline, and decline an answer built that way. Use 'not_answerable' when the question asks for "
+    "something the warehouse does not hold at all (what actually reached the bank, what a customer "
+    "intended, a date or rate no field records, a reason no note states, a document that is not a record "
+    "in these books and is only named in a memo or reference, such as another company's invoice or one "
+    "from a year before the books start): then say in the caveats what is missing and what the books do "
+    "show."
 )
 
 

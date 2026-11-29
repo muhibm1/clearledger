@@ -346,7 +346,8 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
                     try:
                         entries = ledgers.build(conn, dom.issues, state.get("figure_records") or {},
                                                 found.get("measures") or [], bool(found.get("wide")),
-                                                found.get("behind"))
+                                                found.get("behind"),
+                                                outside=not reviewing.cut_to_period(state.get("sql", "")))
                     except Exception:  # a ledger that cannot be built leaves the review as it was
                         entries = []
                         if getattr(conn, "autocommit", True) is False:
@@ -359,7 +360,8 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
                     out = reviewing.investigate(
                         conn, dom, review_model or model, system, state["question"], state.get("sql", ""),
                         state.get("rows", []), state.get("answer"), state.get("explanation", ""),
-                        state["status"], found, dom.not_loaded, run_check)
+                        state["status"], found,
+                        dom.not_loaded + reviewing.foreign_references(conn, state["question"]), run_check)
             if not dom.investigate:
                 if not found["issues"] and not found["records"] and not entries:
                     return {}

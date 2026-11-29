@@ -34,13 +34,13 @@ entities:
 
 tables:
   marts.revenue_by_customer:
-    about: One row per real customer (duplicates already merged). Billed, paid and still owed, all in US dollars. The first place to look for any per-customer or company-wide money total.
+    about: One row per real customer (duplicates already merged), and per party that paid money in without ever being invoiced (billed 0). Billed, paid and still owed, all in US dollars. The first place to look for any per-customer or company-wide money total.
     columns:
       customer_key: The customer's id after duplicates are merged. Join every other table on this, never on a name or partner_id.
       customer_name: The customer's name.
       invoiced: Total billed in USD, net of credit notes ("billed", "invoiced", "revenue").
       paid: Settled on the invoices in USD (what Odoo has reconciled against them). Not the same as cash received.
-      cash_received: Money that actually came in, USD, net of refunds paid back ("cash collected", "cash received", "cash in"). Differs from paid by overpayments, duplicate payments, write-offs and exchange differences.
+      cash_received: Money in less refunds paid back, USD (net cash). Cash received from a customer, before refunds, is cash_received + cash_refunded. Differs from paid by overpayments, duplicate payments, write-offs and exchange differences.
       cash_refunded: Refunds paid out to the customer, USD (positive); already taken off cash_received.
       open: Still owed in USD ("owed", "outstanding", "open", "balance").
       invoiced_after_as_of: Billed on invoices dated after 2026-10-27. Not in invoiced or open, which are as of that date.
@@ -189,8 +189,8 @@ tables:
 terms:
   owed: What a customer still owes. marts.revenue_by_customer.open per customer; intermediate.int_invoices.amount_open per invoice.
   billed: Invoiced amount net of credit notes, in USD. marts.revenue_by_customer.invoiced.
-  collected: Money received. For cash that actually came in, net of refunds, marts.revenue_by_customer.cash_received; for what the invoices show as settled, marts.revenue_by_customer.paid (or marts.deal_to_cash.paid for a deal). The two differ; say which one you give.
-  refund: Money paid back to a customer. marts.revenue_by_customer.cash_refunded; it is already taken off cash_received.
+  collected: Money received. Cash received ("cash received", "cash in", "what X paid us", "who paid us the most") is the money that came in, before refunds paid out, which are a separate figure given beside it; per customer that is marts.revenue_by_customer.cash_received + cash_refunded, and over a period the sum of inbound payments in intermediate.int_payments. Only "net cash" takes refunds off (cash_received). What the invoices show as settled ("paid on its invoices") is marts.revenue_by_customer.paid (or marts.deal_to_cash.paid for a deal). The figures differ; say which one you give.
+  refund: Money paid back to a customer. marts.revenue_by_customer.cash_refunded, or outbound payments in intermediate.int_payments; it is already taken off cash_received.
   installment: Part of an invoice with its own due date (a retainage term, 90% at 60 days and 10% at 240). intermediate.int_invoice_dues has one row each.
   retainage: A share of each invoice held back until later, so the invoice has an early and a late installment. Late by installment is in the aging buckets and intermediate.int_invoice_dues.
   tie: Two or more rows with the same top value. A ranking answer returns all of them and says so.
@@ -208,8 +208,10 @@ terms:
   as of: The warehouse is aged as of 2026-10-27; "today" and "right now" mean that date.
 
 examples:
-  - question: How much has Harbor Freight Partners paid us so far?
+  - question: How much has Harbor Freight Partners paid on its invoices so far?
     sql: select customer_name, paid from marts.revenue_by_customer where customer_name ilike '%harbor freight%'
+  - question: How much cash have we received from Harbor Freight Partners?
+    sql: select customer_name, cash_received + cash_refunded as cash_received_before_refunds, cash_refunded, paid from marts.revenue_by_customer where customer_name ilike '%harbor freight%'
   - question: Which customers have anything 1 to 60 days late?
     sql: select customer_name from marts.receivables_aging where coalesce(late_1_30, 0) + coalesce(late_31_60, 0) > 0
   - question: List Silverline Hotels' credit notes.
