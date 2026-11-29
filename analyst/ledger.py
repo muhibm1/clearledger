@@ -169,12 +169,14 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
         # measure when the figure's own records are unknown. Shown to the reviewer, never enforced.
         via, refs = "customer" if not wide else "measure", _split_refs(item.get("entity_ref") or "")
         amount, count, inside = None, len(refs), False
-    elif outside_ok and wide and located and finding and item.get("verified") and on_measure and measures:
+    elif outside_ok and wide and located and finding and item.get("verified") and measure in (item.get("affects") or []):
         # A company-wide figure whose records are known: a verified problem on its measure that none of
         # them carry may be something the figure leaves out (a deal won and moved back to an open stage).
         # Shown to the reviewer, never enforced: a period or a filter may rightly leave it out.
         via, refs, outside = "outside", _split_refs(item.get("entity_ref") or ""), True
         amount, count, inside = None, len(refs), False
+        # The figure's own kind of record first (a deal, for a total of deals).
+        outside = "same kind" if own[AMOUNTS[measure][0]] else True
     else:
         return None
     return {"id": (f"finding:{item['issue_id']}" if finding and item.get("issue_id") is not None
@@ -183,7 +185,7 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
             "customer": item.get("customer_name") or "", "overlap_amount": amount, "overlap_count": count,
             "detail": (item.get("detail") or "").strip(), "on_measure": on_measure,
             "verified": bool(item.get("verified")) if finding else False, "inside": inside, "via": via,
-            "none_on_it": bool(none_on_it), "outside": outside}
+            "none_on_it": bool(none_on_it), "outside": bool(outside), "same_kind": outside == "same kind"}
 
 
 LOOSE_SQL = """select payment_id from intermediate.int_payments where payment_id = any(%(ids)s)
@@ -220,7 +222,8 @@ def build(conn, issues_table: str, figure_records: dict | None, measures, wide: 
     out = [e for e in (_entry(i, figure, customer_level, primary, measure, measures, wide, located, loose, outside)
                        for i in findings + issues) if e]
     out += changes(conn, figure, measures) if located else []
-    out.sort(key=lambda e: (not required(e), not e["verified"], -abs(e["overlap_amount"] or 0)))
+    out.sort(key=lambda e: (not required(e), not e["verified"], bool(e.get("outside")) and not e.get("same_kind"),
+                            -abs(e["overlap_amount"] or 0)))
     return out
 
 

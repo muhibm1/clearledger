@@ -17,15 +17,15 @@ ENTITY_COLUMNS = ("customer_name", "customer_key", "invoice_ref", "deal_name", "
                   "first_posted_customer", "entity_ref")
 # The measure a query reads, from its column names, mapped to the issues' `affects` vocabulary.
 MEASURES = [
-    (r"past_due|late_|days_past|overdue|aging|due_date", "past_due"),
+    (r"past_due|late_|days_past|overdue|(?<!st)aging|due_date", "past_due"),  # not the 'aging' in 'staging'
     (r"\bopen\b|amount_open|total_open|owed|residual", "open"),
     (r"cash|payment|paid", "cash"),
     (r"invoiced|amount\b|billed|amount_in_invoice_currency|avg\(|average", "billed"),
-    (r"deal|order|won|lost|stage|expected_revenue", "deals"),
+    (r"deal|order(?!\s+by\b)|won|lost|stage|expected_revenue", "deals"),  # not the 'order' in 'order by'
     (r"count\(|avg\(|average", "counts"),
 ]
 # A filter on a name or reference names an entity; a filter on a date, a state or a type does not.
-NAME_FILTER = re.compile(r"(?i)\b(\w*(?:name|ref))\s*(?:i?like|=|~\*?)\s*'%?([^'%]{3,})%?'")
+NAME_FILTER = re.compile(r"(?i)\b(\w*(?:name|ref))\)?\s*(?:i?like|=|~\*?)\s*'%?([^'%]{3,})%?'")
 ID_FILTER = re.compile(r"(?i)\b(customer_key|deal_id|invoice_id|partner_id|order_id|payment_id)\s*(?:=|in\s*\()\s*(\d+)")
 ID_NAMES = {
     "customer_key": "select customer_name from intermediate.int_customers where customer_key = %s limit 1",

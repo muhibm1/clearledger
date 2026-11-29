@@ -3,6 +3,7 @@ the domain's schemas, then the database decides what runs (a read-only role, tra
 non-finance domains also the privacy rule)."""
 
 import datetime as dt
+import re
 import sys
 from decimal import Decimal
 from pathlib import Path
@@ -87,7 +88,8 @@ def run(dom, conn, sql: str, max_rows: int = MAX_ROWS) -> dict:
         return {"ok": False, "error": reason}
     if dom.executor == "clearledger":
         cl = _clearledger()
-        return cl.query(conn, sql) if max_rows == MAX_ROWS else cl.query_capped(conn, sql, max_rows)
+        out = cl.query(conn, sql) if max_rows == MAX_ROWS else cl.query_capped(conn, sql, max_rows)
+        return with_column_hint(out, sql, dom.columns)
     text = sql.strip().rstrip(";")
     runs = [text]
     if dom.privacy:
@@ -121,6 +123,20 @@ def run(dom, conn, sql: str, max_rows: int = MAX_ROWS) -> dict:
         if out.get("needs_count"):
             return {"ok": False, "error": out["needs_count"]}
     return out
+
+
+def with_column_hint(out: dict, sql: str, columns: dict | None) -> dict:
+    """When a query names a column that does not exist, add the columns of each table it reads, so the
+    next try can use the right name."""
+    error = out.get("error") or ""
+    if out.get("ok", True) or not columns or "column" not in error or "does not exist" not in error:
+        return out
+    text = sql.lower()
+    read = [t for t in columns if re.search(rf"(?<![\w.]){re.escape(t.lower())}(?!\w)", text)]
+    if not read:
+        return out
+    hint = "; ".join(f"{t} has {', '.join(c for c, _ in columns[t])}" for t in read)
+    return {**out, "error": f"{error} ({hint})"}
 
 
 def _execute(dom, conn, text: str, max_rows: int = MAX_ROWS) -> list[dict]:

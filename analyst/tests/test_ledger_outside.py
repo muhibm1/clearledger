@@ -67,6 +67,29 @@ def test_a_company_wide_figure_lists_verified_problems_on_its_measure_outside_it
     assert ledger._entry(item, figure(deal=[1, 2]), set(), won, "deals", {"deals"}, True, True) is None
 
 
+def test_outside_entries_need_the_figures_own_measure_and_list_its_own_kind_first():
+    won = [(1, 10, 7, [], [1], [], [])]
+    cash_only = finding(6, ["cash", "counts"], payment=("PAY/9", 9))
+    assert ledger._entry(cash_only, figure(deal=[1]), set(), won, "deals", {"deals", "counts"}, True, True,
+                         outside_ok=True) is None
+    deal = ledger._entry(finding(7, ["deals"], deal=("Gorge audit", 40)), figure(deal=[1]), set(), won, "deals",
+                         {"deals"}, True, True, outside_ok=True)
+    order = ledger._entry(finding(8, ["deals", "billed"], order=("S00010", 10)), figure(deal=[1]), set(), won,
+                          "deals", {"deals"}, True, True, outside_ok=True)
+    assert deal["same_kind"] and not order["same_kind"]
+
+
+def test_a_staging_table_or_an_order_by_is_not_a_measure():
+    assert review._measures("select count(*) from staging.stg_deals where is_won") == {"deals", "counts"}
+    assert "deals" not in review._measures("select invoice_ref, amount from intermediate.int_invoices order by 1")
+    assert "past_due" in review._measures("select late_1_30 from marts.receivables_aging")
+
+
+def test_a_name_filter_inside_lower_still_names_the_customer():
+    sql = "select * from marts.deal_to_cash where lower(customer_name) like '%coos%'"
+    assert not review._company_wide(sql, [{}])
+
+
 def test_a_query_cut_to_a_period_is_told_apart_from_one_over_all_the_books():
     assert review.cut_to_period("select sum(amount) from p where payment_date >= '2026-04-01'")
     assert review.cut_to_period("select count(*) from d where extract(month from closed_on) = 9")
