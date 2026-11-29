@@ -117,6 +117,8 @@ def run_one(dom, model, condition, retriever, row) -> dict:
            "attempts": out.get("attempts", []), "lookups": out.get("lookups", []),
            "redrafts": out.get("redrafts", 0), "retrieved": out.get("retrieved", []),
            "caveats": out.get("caveats", []), "review_error": out.get("review_error"), "review_checks": out.get("review_checks", []),
+           "lineage": out.get("lineage"), "lineage_sql": out.get("lineage_sql"),
+           "figure_records": out.get("figure_records") or {}, "ledger": out.get("ledger", []),
            "sources": out.get("sources", []), "citations_ok": (out.get("citations") or {}).get("all_ok"),
            "seconds": round(time.time() - t, 1)}
     rec["correct"] = correct(row, rec)

@@ -241,6 +241,20 @@ def test_a_records_query_that_never_works_falls_back(monkeypatch):
     assert got["lineage"] == "fallback" and "no integer id column" in model.prompts[1]
 
 
+def test_a_trace_to_cash_gets_every_reference_and_date_the_rows_hold():
+    from analyst import domain as domains
+
+    ids = domains.load("finance").identifiers
+    rows = [{"deal_name": "Riverside survey", "closed_on": "2026-03-01", "order_ref": "S00010",
+             "invoice_ref": "INV/2026/00012", "invoice_date": "2026-03-05", "payment_ref": "PBNK1/2026/00031",
+             "payment_date": "2026-04-02", "amount": 13580.0}]
+    got = answers.missing_identifiers(ids, "Follow the Riverside survey deal through to cash.", rows,
+                                      "Riverside survey was won, ordered on S00010 and paid in full: 13,580.")
+    assert got == {"invoice_ref": ["INV/2026/00012"], "payment_ref": ["PBNK1/2026/00031"],
+                   "closed_on": ["2026-03-01"], "invoice_date": ["2026-03-05"], "payment_date": ["2026-04-02"]}
+    assert answers.missing_identifiers(ids, "How much did Riverside pay?", rows, 13580.0) == {}
+
+
 # --- deeper findings ---
 
 def test_a_finding_keeps_what_happened_what_it_means_and_whose_money_it_is():

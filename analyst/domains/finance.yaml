@@ -154,6 +154,19 @@ tables:
       expected_revenue: What sales expected, as keyed (meant to be USD; see marts.data_issues deal_value_in_order_currency for deals keyed in another currency).
       closed_on: Date the deal was won or lost. Odoo also stamps it when someone sets probability to 100 by hand on a deal that is not won, so on an open deal it is not a close date.
       probability: The chance of winning, 0 to 100, as sales set it. Weighted pipeline is the sum of expected_revenue * probability / 100 over open deals. 100 on a deal that is not is_won was set by hand, so it is not a win.
+  intermediate.int_record_changes:
+    about: One row per money or status field that changed between two saved versions of an invoice, order, deal, payment or contact (amounts, state or stage, won and active flags, dates, partner). Use it for what was changed after the fact, in what order and when.
+    columns:
+      kind: invoice, order, deal, payment or partner.
+      record_id: The Odoo id (invoice_id, order_id, deal_id, payment_id or partner_id).
+      reference: The record's name as the books write it (invoice or order number, deal name, payment ref, contact name).
+      field: The Odoo field that changed, such as amount_total, state, stage_id, active, partner_id, invoice_date_due.
+      old_value: The value before; a link shows the linked record's name.
+      new_value: The value after.
+      old_version_at: When the earlier version was saved.
+      new_version_at: When the change was saved.
+      old_state: The record's state (deal stage, contact active flag) before the change.
+      after_confirmed: True when the earlier version was already committed (invoice posted, order confirmed, payment posted, deal won or lost, any contact).
   staging.stg_invoice_versions:
     about: One row per saved version of each invoice. An invoice changed after it was first loaded has more than one row. Use only for questions about edits or history.
   staging.stg_invoices:
@@ -214,6 +227,8 @@ examples:
 rules:
   - "A question about one named tax (sales tax, VAT, GST, a food and beverage tax) is answered from tax_amount or amount_tax_in_invoice_currency on the invoices it covers: Odoo keeps one tax figure per invoice, so give that figure and say it is all the tax on those invoices. Do not decline it."
   - "A record with a missing date (a won deal with no closed_on) is counted in a figure for the whole year, since the books cover this year only, and the answer says how many had no date. For a narrower period (a quarter, a month) it cannot be placed: leave it out of the figure and say how many undated records were left out."
+  - "A figure is computed as the books record it. Never filter out a record because a note, an issue or a finding says it is wrong (a deposit, a duplicate, a test account, another company's payment): it stays in the query, and the review step states the problem beside the figure with the figure without it. Leave a record out only when the question itself names it or asks to exclude it."
+  - "A question that follows or traces something to cash (a deal to cash, an order to payment) is answered step by step, each with its reference, amount and date: the deal and its won date, the order, each invoice with its date, and each payment with its reference and date. Select those columns (deal_name, closed_on, order_ref, invoice_ref, invoice_date, payment_ref, payment_date) so none is left out."
   - "The books are the figure. When the books mark a record one way and it really stands another (a deal won in fact but not flagged, a deal dead by its stage but still open, a deal value keyed in another currency, an invoice reversed rather than paid), the answer gives the books figure first and the corrected figure beside it."
   - "A question about customers in a country uses customer_country; when that is empty for a customer (it often is), a customer billed in that country's currency (CAD for Canada, MXN for Mexico, GBP for the United Kingdom, CHF for Switzerland, EUR for a euro country with a matching name) counts as from there, and the answer says country was inferred from billing currency. Convert any amount keyed in another currency to USD (at the rate its own orders or invoices used) before giving a dollar figure, and give the figure rather than declining."
 
@@ -245,6 +260,7 @@ identifiers:
     - '\b(which|what)\b[^?.]*\binvoice\b'
     - '\b(largest|biggest|smallest|oldest|newest|latest|earliest|highest|lowest)\b[^?.]*\binvoice\b'
     - '\binvoice (number|id|ref\w*)\b'
+    - '\b(follow|trace|track)\b[^?]*\bcash\b|\bdeal[- ]to[- ]cash\b'
   customer_name:
     - '\b(who|whom)\b'
     - '\b(which|what) (customer|company|client)\b'
@@ -252,3 +268,12 @@ identifiers:
     - '\b(which|what) deals?\b'
   payment_ref:
     - '\b(which|what) payments?\b'
+    - '\b(follow|trace|track)\b[^?]*\bcash\b|\bdeal[- ]to[- ]cash\b'
+  order_ref:
+    - '\b(follow|trace|track)\b[^?]*\bcash\b|\bdeal[- ]to[- ]cash\b'
+  closed_on:
+    - '\b(follow|trace|track)\b[^?]*\bcash\b|\bdeal[- ]to[- ]cash\b'
+  invoice_date:
+    - '\b(follow|trace|track)\b[^?]*\bcash\b|\bdeal[- ]to[- ]cash\b'
+  payment_date:
+    - '\b(follow|trace|track)\b[^?]*\bcash\b|\bdeal[- ]to[- ]cash\b'
