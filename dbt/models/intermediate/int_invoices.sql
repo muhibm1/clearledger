@@ -1,7 +1,8 @@
 -- Posted customer invoices and credit notes dated on or before the as_of date, with the customer, the order and
 -- the deal behind each one, and a source reference down to the exact version.
 -- days_past_due counts from the oldest installment still open, not from the header's last due date;
--- amount_past_due is what is open on installments already due.
+-- amount_past_due is what is open on installments already due. A credit note is never past due: a credit
+-- has no lateness (receivables_aging keeps open credits in their own column too).
 -- An invoice belongs to the order that lists it; failing that, to the order its origin field names.
 with linked as (
     select o.order_id, o.deal_id, unnest(o.invoice_ids) as invoice_id from {{ ref('stg_orders') }} o
@@ -29,9 +30,10 @@ select
     i.currency, i.amount_in_invoice_currency, i.amount, i.amount_open, i.amount_open_in_invoice_currency,
     i.amount - i.amount_open as amount_paid,
     -- Nothing open, nothing late: a paid invoice is 0 days past due whatever its due date.
-    case when d.first_open_due_date is null and abs(i.amount_open) < {{ var('materiality') }} then 0
+    case when i.move_type = 'out_refund' then 0
+         when d.first_open_due_date is null and abs(i.amount_open) < {{ var('materiality') }} then 0
          else greatest(0, '{{ var("as_of") }}'::date - coalesce(d.first_open_due_date, i.due_date)) end as days_past_due,
-    coalesce(d.amount_past_due, 0) as amount_past_due,
+    case when i.move_type = 'out_refund' then 0 else coalesce(d.amount_past_due, 0) end as amount_past_due,
     d.first_open_due_date,
     ch.invoice_id is not null as changed_after_posting,
     array_to_string(ch.changed_fields, ', ') as changed_fields,
