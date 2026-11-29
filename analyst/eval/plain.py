@@ -1,9 +1,11 @@
 """Two comparison runs for a blind company: the model the review step uses, with none of the analyst.
 
 Both arms get the question, an instruction to name what is wrong behind a figure and to decline what the
-records cannot answer, and a loop of read-only lookups; neither gets the onboarding pass, review step,
-retrieval notes or domain file. `warehouse` has the model write SQL against the built warehouse (table and
-column names only), measuring what the analyst adds to the warehouse. `odoo` has it read Odoo through
+records cannot answer, a loop of up to 12 read-only lookups, one self-check of its draft against the
+records before the final answer, and no limit on its caveats; neither gets the onboarding pass, review
+step, retrieval notes or domain file. `warehouse` has the model write SQL against the built warehouse
+(table and column names of every schema the analyst reads, the change history included), measuring what
+the analyst adds to the warehouse. `odoo` has it read Odoo through
 `search_read` and `read_group`, limited to what the platform loads (`clearledger/sources.py`), measuring
 what the whole platform adds. Output has the analyst run's shape, so the same grader scores all three.
 
@@ -20,7 +22,7 @@ from analyst.model import CommandLineModel, ModelError
 from clearledger.sources import DOMAINS, SOURCES
 
 AS_OF = "2026-10-27"
-MAX_LOOKUPS = 10
+MAX_LOOKUPS = 12
 ROWS_SHOWN = 80
 CELL_CHARS = 6000
 
@@ -36,7 +38,11 @@ A good answer does three things:
 3. If the records you can reach do not hold what the question needs, it says the question cannot be
    answered from these records and gives no made-up figure.
 Final answers: status "answer" with the answer, or status "not_answerable" when the records cannot answer.
-Keep the explanation under 700 characters and put the caveats first in it."""
+Put the books figure first, then each caveat naming its records.
+Before your answer is taken, you will be asked once to check it against the records."""
+
+SELF_CHECK = ("SELF-CHECK. Your draft final answer is below. Re-read it against the records; run further lookups "
+              "if anything in it is unverified, then give the final answer.\nDRAFT: ")
 
 STEP = {
     "type": "object",
@@ -46,6 +52,8 @@ STEP = {
         "status": {"type": "string", "enum": ["answer", "not_answerable"]},
         "answer": {"type": "string", "description": "The final answer, when action is final."},
         "explanation": {"type": "string"},
+        "caveats": {"type": "array", "items": {"type": "string"},
+                    "description": "When action is final: each problem behind the figure, naming its records."},
     },
     "required": ["action"],
 }
@@ -127,27 +135,44 @@ class OdooBooks:
             return {"error": str(exc)[:400]}
 
 
+def _final(out: dict, steps: list, draft: dict | None) -> dict:
+    """A final reply in the analyst run's shape: caveats joined into the explanation."""
+    caveats = [c for c in out.get("caveats") or [] if isinstance(c, str) and c.strip()]
+    explanation = " ".join(x for x in [out.get("explanation") or ""] + caveats if x)
+    return {"status": out.get("status") or "answer", "answer": out.get("answer"), "explanation": explanation,
+            "caveats": caveats, "draft": draft, "steps": steps}
+
+
 def answer(make_books, model, question: str) -> dict:
-    """One question: lookups until a final answer or the limit."""
+    """One question: lookups until a draft answer, one self-check against the records (more lookups
+    allowed within the same limit), then the final answer."""
     books = make_books()
     system = RULES + "\n\n" + books.about
     log, steps = [], []
-    for used in range(MAX_LOOKUPS + 1):
+    draft = None
+    used = 0
+    for _ in range(MAX_LOOKUPS + 2):
         left = MAX_LOOKUPS - used
         prompt = (f"Question: {question}\n\n" + "".join(log)
+                  + (f"\n{SELF_CHECK}{json.dumps(draft, default=str)}\n" if draft else "")
                   + (f"\nLookups left: {left}." if left else "\nNo lookups left: give the final answer now."))
         try:
             out = model(system, prompt, STEP)
         except ModelError as exc:
             return {"status": "failed", "answer": None, "explanation": str(exc), "steps": steps}
         if out.get("action") == "final" or not left:
-            return {"status": out.get("status") or "answer", "answer": out.get("answer"),
-                    "explanation": out.get("explanation") or "", "steps": steps}
+            if draft is None:
+                draft = {k: out.get(k) for k in ("status", "answer", "explanation", "caveats")}
+                continue
+            return _final(out, steps, draft)
         lookup = out.get("lookup") or ""
         result = books.run(lookup)
-        steps.append({"lookup": lookup, "error": result.get("error") if isinstance(result, dict) else None})
-        log.append(f"Lookup {used + 1}: {lookup}\nResult: {_clip(result)}\n")
-    return {"status": "failed", "answer": None, "explanation": "no final answer", "steps": steps}
+        steps.append({"lookup": lookup, "error": result.get("error") if isinstance(result, dict) else None,
+                      "after_draft": draft is not None})
+        used += 1
+        log.append(f"Lookup {used}: {lookup}\nResult: {_clip(result)}\n")
+    return _final(draft, steps, draft) if draft else {"status": "failed", "answer": None,
+                                                      "explanation": "no final answer", "steps": steps}
 
 
 def main() -> None:
