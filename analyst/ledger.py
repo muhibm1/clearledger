@@ -123,6 +123,74 @@ def moved_out(conn, figure: dict[str, set], findings: list[dict]) -> list[dict]:
     return out
 
 
+# Records the books hold but the figure leaves out because they are cancelled (or still draft): the
+# table, its state test, its customer join and its date.
+EXCLUDED = {
+    "invoice": """select i.invoice_id, i.invoice_ref, i.state, i.invoice_date, c.customer_key, i.reference, i.amount
+        from staging.stg_invoices i left join intermediate.int_customers c using (partner_id)
+        where i.state in ('cancel', 'draft') and i.move_type in ('out_invoice', 'out_refund')""",
+    "payment": """select p.payment_id, p.payment_ref, p.state, p.payment_date, c.customer_key, p.memo, p.amount
+        from staging.stg_payments p left join intermediate.int_customers c using (partner_id)
+        where p.state in ('cancel', 'draft')""",
+    "order": """select o.order_id, o.order_ref, o.state, o.order_date, c.customer_key, null, null::numeric
+        from staging.stg_orders o left join intermediate.int_customers c using (partner_id)
+        where o.state = 'cancel'"""}
+MAX_EXCLUDED = 8
+
+
+def excluded(conn, figure: dict[str, set], measure: str | None, measures: set, wide: bool,
+             findings: list[dict], customer_keys: set) -> list[dict]:
+    """Records of the figure's own kind that the books hold as cancelled (or draft) and the figure
+    therefore leaves out, dated inside the span of dates the figure covers (and, for a figure about
+    particular customers, belonging to them). A verified finding that names one is required: the figure
+    is short by a record someone found was wrong to drop. Any other is optional, for the reviewer to
+    weigh: a cancelled record is the commonest way a figure silently misses money."""
+    if not measure or measure not in AMOUNTS:
+        return []
+    kind = AMOUNTS[measure][0]
+    if kind not in EXCLUDED or not figure.get(kind):
+        return []
+    span = _month_span([r[0] for r in reviewing._q(conn, DATE_FIELDS[kind][1], {"ids": sorted(figure[kind])})]) \
+        if kind in DATE_FIELDS else None
+    col = reviewing.FINDING_ID_COLUMNS[kind]
+    named: dict = {}
+    for f in findings:
+        if f.get("verified") and (not measures or not f.get("affects") or set(f["affects"]) & set(measures)):
+            for rid in f.get(col) or []:
+                named.setdefault(rid, f)
+    out, loose = [], []
+    for rid, ref, state, when, ckey, note, amt in reviewing._q(conn, EXCLUDED[kind], {}):
+        if rid in figure[kind]:
+            continue
+        said = named.get(rid)
+        if not said and (span is None or when is None or not (span[0] <= when <= span[1])
+                         or (not wide and ckey not in customer_keys)):
+            continue
+        if said:
+            out.append({"id": f"excluded:{kind}:{rid}", "type": "left_out_cancelled_record", "refs": [ref or str(rid)],
+                        "customer": said.get("customer_name") or "", "overlap_amount": amt if measure in ("billed", "cash") else None,
+                        "overlap_count": 1,
+                        "detail": (f"{ref} is {'cancelled' if state == 'cancel' else 'still a draft'} in the books, so "
+                                   f"this figure leaves it out. " + (said.get("detail") or "").strip()),
+                        "on_measure": True, "verified": True, "inside": True, "via": "excluded",
+                        "none_on_it": False, "outside": False, "same_kind": False,
+                        "reduces": measure in ("billed", "cash") and amt is not None,
+                        "notes": [(ref or str(rid), note)] if note else []})
+        else:
+            loose.append((ref or str(rid), state, note))
+    if loose:
+        shown = "; ".join(f"{r} ({'cancelled' if s == 'cancel' else 'draft'}" + (f", noted: {n}" if n else "") + ")"
+                          for r, s, n in loose[:MAX_EXCLUDED])
+        out.append({"id": f"excluded:{kind}:unflagged", "type": "cancelled_records_left_out",
+                    "refs": [r for r, _, _ in loose[:MAX_EXCLUDED]], "customer": "", "overlap_amount": None,
+                    "overlap_count": len(loose),
+                    "detail": f"The books hold {len(loose)} cancelled or draft {kind}(s) dated in this figure's period "
+                              f"that it leaves out: {shown}. Say so if one looks cancelled by mistake.",
+                    "on_measure": True, "verified": False, "inside": True, "via": "excluded",
+                    "none_on_it": False, "outside": False, "same_kind": False, "reduces": False, "notes": []})
+    return out
+
+
 def _ids(records: dict | None) -> dict[str, set]:
     return {k: set((records or {}).get(k) or []) for k in KINDS}
 
@@ -338,6 +406,8 @@ def build(conn, issues_table: str, figure_records: dict | None, measures, wide: 
     out = [e for _, e in pairs]
     out += changes(conn, figure, measures) if located else []
     out += moved_out(conn, figure, findings) if located else []
+    out += excluded(conn, figure, measure, measures, wide, findings,
+                    {p[2] for p in primary if p[2] is not None} | customer_level) if located else []
     out.sort(key=lambda e: (not required(e), not e["verified"], bool(e.get("outside")) and not e.get("same_kind"),
                             -abs(e["overlap_amount"] or 0)))
     return out
@@ -442,6 +512,8 @@ def _refs_text(refs: list[str]) -> str:
 def _share(e: dict) -> str:
     if e.get("via") == "moved":
         return "left out of this figure by a later change of its date"
+    if e.get("via") == "excluded":
+        return "cancelled in the books, so left out of this figure"
     if e.get("none_on_it"):
         return "its records carry none of this figure"
     if e.get("reduces"):

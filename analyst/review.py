@@ -427,6 +427,10 @@ LEDGER_RULES = (
     "mention it when the figure leaves out something that belongs in it (a deal won and moved back to an "
     "open stage, an order whose total grew after it was invoiced), not when a period or a filter the "
     "question asked for rightly leaves it out. "
+    "Final self-check before you answer: for every record the figure leaves out because it is cancelled, "
+    "draft, reversed, moved to another date or corrected (the ledger lists them, and so do your own checks), "
+    "say whether it is rightly left out or looks wrong to drop, and when it looks wrong give the figure with "
+    "it restored. Silence about a left-out record is the commonest way a figure is quietly short. "
     "The headline stays the books figure: a restated answer must start with the "
     "figure the answer gave, and a corrected figure goes after it or in a caveat."
 )
