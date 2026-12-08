@@ -50,6 +50,14 @@ DOMAINS = {
 }
 
 
+# Computed link fields whose change does not move the record's write_date (a payment reconciled to
+# an invoice later, an invoice added to an order): every load compares them with the stored version.
+COMPUTED_LINKS = {
+    "account.payment": ["reconciled_invoice_ids"],
+    "sale.order": ["invoice_ids"],
+}
+
+
 def table_name(model: str) -> str:
     """raw table for an Odoo model: crm.lead -> raw.crm_lead."""
     return model.replace(".", "_")

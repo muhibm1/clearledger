@@ -599,9 +599,9 @@ union all
 -- One exchange rate used unchanged across months while the currency's rate moved before: a rate never updated.
 select 'exchange_rate_not_updated', 'invoice', f.currency || ' at ' || round(f.rate, 4), null::int, null, f.first_date, f.usd,
     array['billed', 'open', 'past_due'],
-    format('%s %s invoices from %s to %s (%s USD) were all converted at the same rate, %s USD per %s, while %s invoices used %s different rates in all: the rate looks never updated, so their US-dollar amounts are stale (the %s amounts are right). Customers: %s.',
-        f.n, f.currency, f.first_date, f.last_date, to_char(f.usd, 'FM999,999,990.00'), round(f.rate, 4), f.currency, f.currency,
-        o.other_rates, f.currency, f.customers)
+    format('%s %s invoices from %s to %s (%s %s) were all converted at the same rate, %s %s per %s, while %s invoices used %s different rates in all: the rate looks never updated, so their %s amounts are stale (the %s amounts are right). Customers: %s.',
+        f.n, f.currency, f.first_date, f.last_date, to_char(f.usd, 'FM999,999,990.00'), {{ cur }}, round(f.rate, 4), {{ cur }}, f.currency, f.currency,
+        o.other_rates, {{ cur }}, f.currency, f.customers)
 from (select currency, round(usd_per_unit, 6) as rate, count(*) as n, min(invoice_date) as first_date, max(invoice_date) as last_date,
              sum(abs(amount)) as usd, string_agg(distinct customer_name, ', ') as customers
       from fx group by 1, 2) f
@@ -625,10 +625,10 @@ union all
 -- foreign amount as if it were dollars, so every dollar total of deal values is off for it.
 select 'deal_value_in_order_currency', 'deal', d.deal_name, c.customer_key, c.customer_name, d.closed_on, d.expected_revenue,
     array['deals'],
-    format('Deal "%s" (%s) carries %s as its value, which matches its order%s %s (%s %s) in %s, not their %s USD: the deal value was keyed in %s, so it is not in US dollars. Convert it (about %s USD) before adding it to dollar figures or comparing it with what was billed.',
+    format('Deal "%s" (%s) carries %s as its value, which matches its order%s %s (%s %s) in %s, not their %s %s: the deal value was keyed in %s, so it is not in %s. Convert it (about %s %s) before adding it to company-currency figures or comparing it with what was billed.',
         d.deal_name, c.customer_name, to_char(d.expected_revenue, 'FM999,999,990.00'),
         case when o.n > 1 then 's' else '' end, o.refs, to_char(o.own, 'FM999,999,990.00'), o.cur, o.cur,
-        to_char(o.usd, 'FM999,999,990.00'), o.cur, to_char(d.expected_revenue * o.usd / nullif(o.own, 0), 'FM999,999,990.00'))
+        to_char(o.usd, 'FM999,999,990.00'), {{ cur }}, o.cur, {{ cur }}, to_char(d.expected_revenue * o.usd / nullif(o.own, 0), 'FM999,999,990.00'), {{ cur }})
 from {{ ref('stg_deals') }} d join partner_cust c on c.partner_id = d.partner_id
 join (select deal_id, min(currency) as cur, count(*) as n, string_agg(order_ref, ', ') as refs,
              sum(amount_total) as own, sum(amount_usd) as usd

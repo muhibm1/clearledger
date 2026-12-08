@@ -35,7 +35,7 @@ FINDING_PROPS = {
     "customer": {"type": "string", "description": "The customer it concerns, exactly as named, or ''."},
     "affects": {"type": "array", "items": {"type": "string", "enum": AFFECTS},
                 "description": "Which figures it can distort."},
-    "amount": {"type": "number", "description": "The amount involved in USD, or 0."},
+    "amount": {"type": "number", "description": "The amount involved in the currency the books are kept in (their amount columns), or 0."},
     "detail": {"type": "string",
                "description": "One or two plain sentences: what is wrong, the records and amounts exactly as "
                               "the rows give them, and what it means for a figure built on them."},
@@ -50,6 +50,12 @@ FINDING_PROPS = {
               "description": "When the money or obligation belongs to someone other than where it is booked "
                              "(a lender, a sister company, a tax authority, a supplier, another customer), who "
                              "it belongs to, as the records state it; else empty."},
+    "about_the_party": {"type": "boolean",
+                        "description": "true when the problem is about the customer itself rather than particular "
+                                       "records: who it is or whether it can be dealt with (a sanctions match, a "
+                                       "look-alike or impostor contact, an employee, the client's own company, a "
+                                       "party that is not a real customer). It then bears on every figure that "
+                                       "includes this customer, its open deals too. false otherwise."},
     "check_sql": {"type": "string",
                   "description": "One read-only PostgreSQL SELECT over the marts, intermediate and staging "
                                  "schemas that returns the rows proving this finding: every record it names, "
@@ -216,6 +222,26 @@ GAPS = {
         from staging.stg_invoices s left join staging.stg_partners pt using (partner_id)
         where s.move_type = 'out_refund' and s.state = 'posted'
         order by s.invoice_date, s.invoice_ref""",
+    "invoice billed outside a contract the customer holds": """
+        with inv as materialized (
+            select s.invoice_id, s.invoice_ref, i.customer_key, i.customer_name, s.invoice_date, s.currency,
+                   s.amount_in_invoice_currency as total, s.reference
+            from staging.stg_invoices s join intermediate.int_invoices i using (invoice_id)
+            where s.move_type = 'out_invoice' and s.state = 'posted'),
+        on_orders as materialized (select distinct unnest(invoice_ids) as invoice_id from staging.stg_orders),
+        cust as materialized (select partner_id, customer_key from intermediate.int_customers),
+        contracts as materialized (
+            select k.customer_key, o.order_ref, o.order_date::date as order_date, o.amount_total, d.deal_name
+            from staging.stg_orders o join cust k using (partner_id)
+            left join staging.stg_deals d on d.deal_id = o.deal_id
+            where o.state in ('sale', 'done'))
+        select v.invoice_ref, v.customer_name, v.invoice_date, v.currency, v.total, v.reference as note,
+               c.order_ref as contract_order, c.order_date as contract_date, c.amount_total as contract_total,
+               c.deal_name as contract_deal
+        from inv v join contracts c on c.customer_key = v.customer_key
+             and v.invoice_date between c.order_date and c.order_date + 365
+        where v.invoice_id not in (select invoice_id from on_orders where invoice_id is not null)
+        order by v.customer_name, v.invoice_date""",
     "invoice changed after it was posted": """
         select invoice_ref, customer_name, amount, changed_fields, first_posted_due_date, due_date, first_posted_customer
         from intermediate.int_invoices where changed_after_posting order by invoice_ref""",
@@ -434,6 +460,8 @@ def valid(finding: dict, known) -> dict | None:
             out[k] = finding[k].strip()
     if (finding.get("check_sql") or "").strip():
         out["check_sql"] = finding["check_sql"].strip()
+    if finding.get("about_the_party") is True:
+        out["party"] = True
     return out
 
 
@@ -658,7 +686,8 @@ def _store(conn, findings: list[dict], known) -> None:
         cur.execute(f"""create table {TABLE} (issue_id serial, issue_type text, entity_kind text, entity_ref text,
                         customer_key int, customer_name text, event_date date, amount numeric, affects text[],
                         detail text, records jsonb, invoice_ids int[], payment_ids int[], order_ids int[],
-                        deal_ids int[], customer_keys int[], check_sql text, verified boolean)""")
+                        deal_ids int[], customer_keys int[], check_sql text, verified boolean,
+                        party boolean)""")
         for f in findings:
             recs = typed_records(f["refs"], known)
             ids = {k: sorted({r["id"] for r in recs if r["kind"] == k}) for k in STRICT_KINDS}
@@ -667,11 +696,12 @@ def _store(conn, findings: list[dict], known) -> None:
             cur.execute(
                 f"insert into {TABLE} (issue_type, entity_kind, entity_ref, customer_key, customer_name, amount, "
                 "affects, detail, records, invoice_ids, payment_ids, order_ids, deal_ids, customer_keys, check_sql, "
-                "verified) values ('onboarding_finding', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true)",
+                "verified, party) values ('onboarding_finding', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s)",
                 (",".join(kinds) or "record", ", ".join(f["refs"]), keys[0] if len(keys) == 1 else None,
                  f["customer"], f["amount"], f["affects"], full_detail(f),
                  json.dumps([{k: r[k] for k in ("kind", "id", "ref")} for r in recs]),
-                 ids["invoice"], ids["payment"], ids["order"], ids["deal"], keys, f.get("check_sql")))
+                 ids["invoice"], ids["payment"], ids["order"], ids["deal"], keys, f.get("check_sql"),
+                 bool(f.get("party"))))
 
 
 def run(dom, model, say=print, trace_path: str | None = None) -> list[dict]:
@@ -679,7 +709,8 @@ def run(dom, model, say=print, trace_path: str | None = None) -> list[dict]:
     with dom.connect() as conn:
         known = _known(conn)
         domains.read_columns(dom, conn)
-        schema = domains.bare_schema(dom)
+        schema = ((f"These books are kept in {dom.currency}: every column named amount, usd or ending in _usd "
+                   f"is in {dom.currency}, not US dollars.\n") if dom.currency != "USD" else "") + domains.bare_schema(dom)
         detected = "\n".join(r for r in _rows(conn, f"select issue_type, left(detail, 160) as detail from {dom.issues} "
                                                      "order by issue_type") [:150]) if dom.issues else ""
         sections = {name: _rows(conn, sql) for name, sql in SECTIONS.items()}

@@ -12,6 +12,8 @@ from pathlib import Path
 import psycopg
 import yaml
 
+from clearledger.currency import home_currency, localize
+
 DOMAINS = Path(__file__).parent / "domains"
 
 
@@ -38,6 +40,7 @@ class Domain:
     review_model: str | None = None  # a stronger model for the review step, when the domain names one
     investigate: bool = False  # the reviewer may run its own read-only checks of the books
     entities: list = field(default_factory=list)  # "schema.table.column" holding the names a question can name
+    currency: str = "USD"  # the currency the books are kept in, read live
 
     def connect(self):
         return psycopg.connect(self.dsn, autocommit=True)
@@ -78,7 +81,38 @@ def read_columns(dom: Domain, conn) -> dict:
         if cur.fetchone()[0]:
             cur.execute("select entity_ref, detail from marts.onboarding_findings order by issue_id")
             dom.findings = [{"refs": r, "detail": d} for r, d in cur.fetchall()]
+    set_currency(dom, home_currency(conn))
     return cols
+
+
+def home_rule(code: str) -> str:
+    """What the model must know about books kept in a currency other than US dollars."""
+    return (f"These books are kept in {code}: every amount column named amount, invoiced, paid, open, ordered, "
+            f"cash_received or expected_revenue is in {code}, and a figure is given in {code} unless the question "
+            f"asks for another currency. A customer billed in USD counts as from the United States when its "
+            f"country is empty, just as one billed in another country's currency counts as from that country.")
+
+
+def set_currency(dom: Domain, code: str) -> None:
+    """Point the domain's texts at the currency the books are kept in (once; USD changes nothing)."""
+    if code == dom.currency:
+        return
+    dom.currency = code
+    dom.tables = _swap(dom.tables, code)
+    dom.terms = _swap(dom.terms, code)
+    dom.examples = _swap(dom.examples, code)
+    dom.not_loaded = _swap(dom.not_loaded, code)
+    dom.rules = _swap(dom.rules, code) + [home_rule(code)]
+
+
+def _swap(value, code: str):
+    if isinstance(value, str):
+        return localize(value, code)
+    if isinstance(value, dict):
+        return {k: _swap(v, code) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_swap(v, code) for v in value]
+    return value
 
 
 def bare_schema(dom: Domain) -> str:

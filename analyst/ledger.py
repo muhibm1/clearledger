@@ -16,6 +16,8 @@ MAX_CAVEATS = 14
 CAVEAT_CHARS = 400
 DETAIL_CHARS = 300
 REFS_SHOWN = 6
+NOTES_PER_ENTRY = 3
+NOTE_CHARS = 220
 KINDS = ("invoice", "payment", "order", "deal", "customer")
 RECORD_KINDS = ("invoice", "payment", "order", "deal")
 
@@ -24,7 +26,9 @@ RECORD_KINDS = ("invoice", "payment", "order", "deal")
 _INVOICES = """select i.invoice_id, {col}, i.customer_key,
        coalesce((select array_agg(o.order_id) from staging.stg_orders o where i.invoice_id = any(o.invoice_ids)),
                 case when i.order_id is null then '{{}}'::int[] else array[i.order_id] end),
-       case when i.deal_id is null then '{{}}'::int[] else array[i.deal_id] end, array[i.invoice_id], '{{}}'::int[]
+       case when i.deal_id is null then '{{}}'::int[] else array[i.deal_id] end, array[i.invoice_id],
+       coalesce((select array_agg(p.payment_id) from intermediate.int_payments p where i.invoice_id = any(p.invoice_ids)),
+                '{{}}'::int[])
     from intermediate.int_invoices i where i.invoice_id = any(%(ids)s)"""
 AMOUNTS = {
     "past_due": ("invoice", _INVOICES.format(col="i.amount_past_due")),
@@ -34,7 +38,11 @@ AMOUNTS = {
     "billed": ("invoice", _INVOICES.format(col="i.amount")),
     "deals": ("deal", """select d.deal_id, d.expected_revenue, c.customer_key,
        coalesce((select array_agg(o.order_id) from staging.stg_orders o where o.deal_id = d.deal_id), '{}'),
-       array[d.deal_id], '{}'::int[], '{}'::int[]
+       array[d.deal_id],
+       coalesce((select array_agg(distinct x) from staging.stg_orders o, unnest(o.invoice_ids) x
+                  where o.deal_id = d.deal_id), '{}'),
+       coalesce((select array_agg(distinct p.payment_id) from staging.stg_orders o join staging.stg_payments p
+                  on p.invoice_ids && o.invoice_ids where o.deal_id = d.deal_id), '{}')
     from staging.stg_deals d left join intermediate.int_customers c using (partner_id) where d.deal_id = any(%(ids)s)"""),
 }
 MEASURE_ORDER = ("past_due", "open", "cash", "billed", "deals")
@@ -55,6 +63,64 @@ CHANGES_SQL = """
         or (kind = 'payment' and record_id = any(%(payment)s)) or (kind = 'order' and record_id = any(%(order)s))
         or (kind = 'deal' and record_id = any(%(deal)s)))
     order by kind, record_id, new_version_at limit 200"""
+
+
+# A record whose date was moved after it was saved: the field in the change history, and the column the
+# figure's own records carry the same date in.
+DATE_FIELDS = {"deal": ("date_closed", "select closed_on from staging.stg_deals where deal_id = any(%(ids)s)"),
+               "invoice": ("invoice_date", "select invoice_date from staging.stg_invoices where invoice_id = any(%(ids)s)"),
+               "order": ("date_order", "select order_date::date from staging.stg_orders where order_id = any(%(ids)s)"),
+               "payment": ("date", "select payment_date from staging.stg_payments where payment_id = any(%(ids)s)")}
+MOVED_SQL = """
+    select record_id, reference, old_value, new_value, new_version_at::date from intermediate.int_record_changes
+    where kind = %(kind)s and field = %(field)s and old_value is not null and new_value is not null
+    order by record_id, new_version_at"""
+
+
+def _month_span(dates: list) -> tuple | None:
+    import datetime as dt
+
+    dates = [d for d in dates if d]
+    if not dates:
+        return None
+    lo, hi = min(dates), max(dates)
+    lo = lo.replace(day=1)
+    hi = (hi.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
+    return lo, hi
+
+
+def moved_out(conn, figure: dict[str, set], findings: list[dict]) -> list[dict]:
+    """Records whose date was moved, after they were saved, from inside the span of dates the figure's own
+    records cover to outside it: the figure would have counted them on their first date. Required entries:
+    the change history is the books' own record of the move."""
+    import datetime as dt
+
+    out = []
+    for kind, (field, dates_sql) in DATE_FIELDS.items():
+        if not figure.get(kind):
+            continue
+        span = _month_span([r[0] for r in reviewing._q(conn, dates_sql, {"ids": sorted(figure[kind])})])
+        if not span:
+            continue
+        for rid, ref, old, new, when in reviewing._q(conn, MOVED_SQL, {"kind": kind, "field": field}):
+            if rid in figure[kind]:
+                continue
+            try:
+                old_d, new_d = dt.date.fromisoformat(str(old)[:10]), dt.date.fromisoformat(str(new)[:10])
+            except ValueError:
+                continue
+            if not (span[0] <= old_d <= span[1]) or span[0] <= new_d <= span[1]:
+                continue
+            said = [f["detail"].strip() for f in findings if f.get("verified")
+                    and rid in set(f.get(reviewing.FINDING_ID_COLUMNS[kind]) or [])][:1]
+            out.append({"id": f"moved:{kind}:{rid}", "type": "moved_out_of_figure", "refs": [ref or str(rid)],
+                        "customer": "", "overlap_amount": None, "overlap_count": 1,
+                        "detail": (f"{ref} had {field.replace('_', ' ')} {old_d}, inside this figure's dates, until it "
+                                   f"was changed to {new_d} on {when}; the figure leaves it out only because of that "
+                                   f"change." + (" " + said[0] if said else "")),
+                        "on_measure": True, "verified": True, "inside": True, "via": "moved",
+                        "none_on_it": False, "outside": False, "same_kind": False, "reduces": False, "notes": []})
+    return out
 
 
 def _ids(records: dict | None) -> dict[str, set]:
@@ -125,7 +191,8 @@ def _resolve(conn, issues: list[dict]) -> None:
 
 
 def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: list[tuple], measure: str | None,
-           measures: set, wide: bool, located: bool, loose: set = frozenset(), outside_ok: bool = False) -> dict | None:
+           measures: set, wide: bool, located: bool, loose: set = frozenset(), outside_ok: bool = False,
+           applied: dict | None = None) -> dict | None:
     """One ledger entry for a finding or detector row, or None when it does not touch the figure.
 
     `loose` holds the payments no invoice absorbs (refunds paid out, receipts applied to nothing);
@@ -134,7 +201,14 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
     on_measure = not measures or bool(set(item.get("affects") or []) & set(measures))
     finding = item.get("issue_type") == "onboarding_finding"
     by_id = {(r.get("kind"), r.get("id")): r.get("ref") for r in item.get("records") or []}
-    hit = {k: own[k] & figure[k] for k in RECORD_KINDS}
+    # The figure's records and the records they link to (a deal's invoices and their payments).
+    linked = {k: set(figure[k]) for k in RECORD_KINDS}
+    for p in primary:
+        linked["order"] |= set(p[3] or [])
+        linked["deal"] |= set(p[4] or [])
+        linked["invoice"] |= set(p[5] or [])
+        linked["payment"] |= set(p[6] or [])
+    hit = {k: own[k] & linked[k] for k in RECORD_KINDS}
     via, refs = "", []
     if any(hit.values()):
         via = "record"
@@ -143,14 +217,34 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
         via = "customer"
         hit["customer"] = own["customer"] & figure["customer"]
         refs = [by_id.get(("customer", k)) or item.get("customer_name") or str(k) for k in sorted(hit["customer"])]
+    party_rows = []
+    if finding and item.get("verified") and item.get("party") and own["customer"] and primary:
+        # A finding about the customer itself (a sanctions match, an impostor, an employee) bears on every
+        # record of that customer inside the figure, whichever records the finding names.
+        party_rows = [p for p in primary if p[2] in own["customer"]]
+        if party_rows and not via:
+            via = "customer"
+            hit["customer"] = {p[2] for p in party_rows}
+            refs = [item.get("customer_name") or by_id.get(("customer", k)) or str(k) for k in sorted(hit["customer"])]
     inside = bool(via) and located
     none_on_it = outside = False
+    paid: list = []
+    if finding and item.get("verified") and measure in NONZERO and own["payment"] and applied \
+            and set(item.get("affects") or []) & {"open", "past_due", "cash"}:
+        # Money a verified finding questions (a cheque not yet cashable, a client's bill paid by our own
+        # staff) that was applied to an invoice: the figure is lower by it. It counts when the invoice it
+        # paid is in the figure, belongs to a customer in it, or the figure is company-wide.
+        in_customers = {p[2] for p in primary}
+        paid = [pid for pid in sorted(own["payment"]) if pid in applied
+                and (set(applied[pid][1]) & figure["invoice"] or applied[pid][2] in in_customers or wide)]
     if via and primary:
         matched = [p for p in primary
                    if (via == "customer" and p[2] in hit["customer"])
                    or p[0] in hit[AMOUNTS[measure][0]] or set(p[3] or []) & hit["order"]
                    or set(p[4] or []) & hit["deal"] or set(p[5] or []) & hit["invoice"]
                    or set(p[6] or []) & hit["payment"]]
+        matched += [p for p in party_rows if p not in matched]
+        on_measure = on_measure or bool(party_rows)
         if measure in NONZERO:
             matched = [p for p in matched if abs(float(p[1] or 0)) >= 0.005]
         # A verified finding on what is open or late whose records carry none of it, but which names money
@@ -159,9 +253,16 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
         none_on_it = (not matched and finding and bool(item.get("verified")) and measure in NONZERO
                       and (on_measure or measure == "open") and bool(own["payment"] & set(loose)))
         on_measure = on_measure or bool(none_on_it)
-        if not matched and not none_on_it:
+        if not matched and not none_on_it and not paid:
             return None
         amount, count = round(sum(float(p[1] or 0) for p in matched), 2), len(matched) or len(refs)
+    if paid and (not via or (primary and not matched and not none_on_it)):
+        via, inside, on_measure = "payment", located, True
+        amount = round(sum(float(applied[pid][0] or 0) for pid in paid), 2)
+        refs = [by_id.get(("payment", pid)) or str(pid) for pid in paid]
+        count = len(refs)
+    elif via == "payment" or (via and primary):
+        pass
     elif via:
         amount, count = None, len(refs)
     elif (not wide and own["customer"] & customer_level and on_measure) or (wide and not located and on_measure):
@@ -185,9 +286,18 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
             "customer": item.get("customer_name") or "", "overlap_amount": amount, "overlap_count": count,
             "detail": (item.get("detail") or "").strip(), "on_measure": on_measure,
             "verified": bool(item.get("verified")) if finding else False, "inside": inside, "via": via,
-            "none_on_it": bool(none_on_it), "outside": bool(outside), "same_kind": outside == "same kind"}
+            "none_on_it": bool(none_on_it), "outside": bool(outside), "same_kind": outside == "same kind",
+            "reduces": via == "payment", "notes": []}
 
 
+APPLIED_SQL = """select payment_id, amount, invoice_ids, customer_key from intermediate.int_payments
+    where payment_id = any(%(ids)s) and payment_type = 'inbound' and coalesce(cardinality(invoice_ids), 0) > 0"""
+# The books' own words on a record: an invoice's reference, a payment's memo, a deal's name.
+NOTES_SQL = """
+    select 'invoice', invoice_id, invoice_ref, reference from staging.stg_invoices
+        where invoice_id = any(%(invoice)s) and coalesce(reference, '') <> ''
+    union all select 'payment', payment_id, payment_ref, memo from staging.stg_payments
+        where payment_id = any(%(payment)s) and coalesce(memo, '') <> ''"""
 LOOSE_SQL = """select payment_id from intermediate.int_payments where payment_id = any(%(ids)s)
     and (payment_type = 'outbound' or coalesce(cardinality(invoice_ids), 0) = 0)"""
 
@@ -219,12 +329,35 @@ def build(conn, issues_table: str, figure_records: dict | None, measures, wide: 
     primary = _amounts(conn, measure, figure)
     paid_out = sorted({p for f in findings for p in f.get(reviewing.FINDING_ID_COLUMNS["payment"]) or []})
     loose = {r[0] for r in reviewing._q(conn, LOOSE_SQL, {"ids": paid_out})} if paid_out and measure in NONZERO else set()
-    out = [e for e in (_entry(i, figure, customer_level, primary, measure, measures, wide, located, loose, outside)
-                       for i in findings + issues) if e]
+    applied = ({r[0]: (r[1], r[2] or [], r[3]) for r in reviewing._q(conn, APPLIED_SQL, {"ids": paid_out})}
+               if paid_out and measure in NONZERO else {})
+    pairs = [(i, _entry(i, figure, customer_level, primary, measure, measures, wide, located, loose, outside, applied))
+             for i in findings + issues]
+    pairs = [(i, e) for i, e in pairs if e]
+    _notes(conn, pairs)
+    out = [e for _, e in pairs]
     out += changes(conn, figure, measures) if located else []
+    out += moved_out(conn, figure, findings) if located else []
     out.sort(key=lambda e: (not required(e), not e["verified"], bool(e.get("outside")) and not e.get("same_kind"),
                             -abs(e["overlap_amount"] or 0)))
     return out
+
+
+def _notes(conn, pairs: list[tuple]) -> None:
+    """Gives each required entry the books' own words on its finding's records (references and memos)."""
+    want = {"invoice": set(), "payment": set()}
+    for item, e in pairs:
+        if required(e):
+            for k in want:
+                want[k] |= set(item.get(reviewing.FINDING_ID_COLUMNS[k]) or [])
+    if not any(want.values()):
+        return
+    said = {(k, rid): (ref, text) for k, rid, ref, text in reviewing._q(conn, NOTES_SQL,
+                                                                         {k: sorted(v) for k, v in want.items()})}
+    for item, e in pairs:
+        if required(e):
+            e["notes"] = [said[(k, rid)] for k in want for rid in sorted(item.get(reviewing.FINDING_ID_COLUMNS[k]) or [])
+                          if (k, rid) in said][:NOTES_PER_ENTRY]
 
 
 def finding_names(conn) -> dict:
@@ -307,8 +440,12 @@ def _refs_text(refs: list[str]) -> str:
 
 
 def _share(e: dict) -> str:
+    if e.get("via") == "moved":
+        return "left out of this figure by a later change of its date"
     if e.get("none_on_it"):
         return "its records carry none of this figure"
+    if e.get("reduces"):
+        return f"applied to invoices, so this figure is {money(e['overlap_amount'])} lower than it would be without it"
     if e.get("overlap_amount") is not None:
         return f"{money(e['overlap_amount'])} of this figure"
     n = e.get("overlap_count") or 0
@@ -348,9 +485,77 @@ def code_lines(missing: list[dict], slots: int) -> list[str]:
     return [line(e) for e in each] + grouped
 
 
-def enforce(entries: list[dict], caveats: list[str]) -> tuple[list[str], list[dict]]:
+COMMON = {"this", "that", "with", "from", "were", "have", "been", "into", "only", "will", "they", "their",
+          "invoice", "payment", "paid", "amount", "total", "customer", "per", "and", "for", "the", "dated"}
+MAX_QUOTES = 4
+MAX_NETS = 3
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z][a-z0-9'-]{3,}", (text or "").lower()) if w not in COMMON}
+
+
+def quote_lines(entries: list[dict], text: str) -> list[str]:
+    """For each required entry whose records carry a reference or memo the caveats barely echo, that
+    note in the books' own words, so the reason a record is wrong is never lost in a paraphrase."""
+    have = _words(text)
+    out = []
+    for e in entries:
+        if not required(e):
+            continue
+        for ref, note in e.get("notes") or []:
+            words = _words(note) - _words(ref)
+            if len(words) >= 3 and len(words & have) / len(words) < 0.5:
+                out.append(f"In the books' own words, {ref}: \"{trim(note, NOTE_CHARS)}\"")
+                have |= words
+        if len(out) >= MAX_QUOTES:
+            break
+    return out[:MAX_QUOTES]
+
+
+def _number(answer) -> float | None:
+    if isinstance(answer, (int, float)) and not isinstance(answer, bool):
+        return float(answer)
+    m = re.fullmatch(r"\s*(?:[A-Z]{3}\s*)?(-?[\d,]+(?:\.\d+)?)\s*(?:[A-Z]{3})?\s*", str(answer or ""))
+    return float(m.group(1).replace(",", "")) if m else None
+
+
+def _written(text: str, v: float) -> bool:
+    """Whether a text gives an amount, written with or without separators and cents."""
+    forms = {f"{v:,.2f}", f"{v:.2f}"}
+    if abs(v - round(v)) < 0.005:
+        forms |= {f"{round(v):,}", f"{round(v)}"}
+    return any(re.search(r"(?<![\d,.])" + re.escape(f) + r"(?![\d])", text) for f in forms)
+
+
+def net_lines(entries: list[dict], text: str, answer) -> list[str]:
+    """For a single-figure answer with few required entries, the figure without each one, worked out by
+    code, when the caveats do not already give it."""
+    figure = _number(answer)
+    need = [e for e in entries if required(e) and e.get("overlap_amount")]
+    if figure is None or not need or len(need) > MAX_NETS:
+        return []
+    out = []
+    for e in need:
+        amt = float(e["overlap_amount"])
+        net = round(figure + amt if e.get("reduces") else figure - amt, 2)
+        if abs(amt) >= abs(figure) or _written(text, net):
+            continue
+        how = "with" if e.get("reduces") else "without"
+        out.append(f"Figure {how} {_refs_text(e['refs'])} ({money(abs(amt))}): {money(net)}.")
+    # Two or more problems on different records: the figure without all of them as well.
+    refs = [set(e["refs"]) for e in need]
+    if len(need) >= 2 and all(not (a & b) for i, a in enumerate(refs) for b in refs[i + 1:]):
+        net = round(figure + sum(float(e["overlap_amount"]) * (1 if e.get("reduces") else -1) for e in need), 2)
+        if abs(net) < abs(figure) * 10 and not _written(text, net):
+            out.append(f"Figure with all {len(need)} corrected together: {money(net)}.")
+    return out
+
+
+def enforce(entries: list[dict], caveats: list[str], answer=None) -> tuple[list[str], list[dict]]:
     """The caveats with a template line added for every required entry the reviewer left out, at most
-    MAX_CAVEATS in all, and the entries marked with who covered them."""
+    MAX_CAVEATS in all, then the books' own words for a required entry the caveats barely echo and the
+    figure without each required entry, and the entries marked with who covered them."""
     caveats = [trim(c, CAVEAT_CHARS) for c in caveats or [] if isinstance(c, str) and c.strip()][:MAX_CAVEATS]
     missing = uncovered(entries, caveats)
     if missing and len(caveats) >= MAX_CAVEATS:
@@ -370,7 +575,11 @@ def enforce(entries: list[dict], caveats: list[str]) -> tuple[list[str], list[di
     marked = [{**e, "covered_by": "code" if id(e) in missed
                else "reviewer" if required(e) or any(_named(text, r) for r in e["refs"]) else ""}
               for e in entries]
-    return caveats + added, marked
+    out = caveats + added
+    text = "\n".join(out)
+    out += quote_lines(entries, text)
+    out += net_lines(entries, "\n".join(out), answer)
+    return out, marked
 
 
 def lines(entries: list[dict], limit: int = 40) -> str:
@@ -383,5 +592,6 @@ def lines(entries: list[dict], limit: int = 40) -> str:
             + ("" if e["inside"] else ", outside this figure" if e.get("outside") else ", not shown to be inside"))
         where = (f"inside this figure: {_refs_text(e['refs'])}, {_share(e).replace(' of this figure', ' of it')}"
                  if e["inside"] else f"records: {_refs_text(e['refs'])}")
-        out.append(f"- [{tag}] {where}. {trim(e['detail'], 600)}")
+        said = "".join(f" {ref} reads: \"{trim(note, NOTE_CHARS)}\"." for ref, note in (e.get("notes") or []))
+        out.append(f"- [{tag}] {where}. {trim(e['detail'], 600)}{said}")
     return "\n".join(out)

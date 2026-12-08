@@ -65,6 +65,16 @@ def _clip(value) -> str:
     return text if len(text) <= CELL_CHARS else text[:CELL_CHARS] + " ...(cut)"
 
 
+def rules_for(code: str) -> str:
+    """The rules, for books kept in the given currency (the same currency note the analyst gets)."""
+    if code == "USD":
+        return RULES
+    from analyst.domain import home_rule
+    from clearledger.currency import localize
+
+    return localize(RULES, code) + "\n" + home_rule(code)
+
+
 class Warehouse:
     """Read-only SQL over the built warehouse, table and column names only."""
 
@@ -80,6 +90,9 @@ class Warehouse:
             "select table_schema, table_name, string_agg(column_name || ' ' || data_type, ', ' order by ordinal_position)"
             " from information_schema.columns where table_schema in ('marts','intermediate','staging')"
             " group by 1, 2 order by 1, 2").fetchall()
+        from clearledger.currency import home_currency
+
+        self.currency = home_currency(self.conn)
         self.about = ("Each lookup is one PostgreSQL SELECT statement. Tables:\n"
                       + "\n".join(f"{s}.{t}({cols})" for s, t, cols in rows if f"{s}.{t}" not in HIDDEN))
 
@@ -160,7 +173,7 @@ def answer(make_books, model, question: str) -> dict:
     """One question: lookups until a draft answer, one self-check against the records (more lookups
     allowed within the same limit), then the final answer."""
     books = make_books()
-    system = RULES + "\n\n" + books.about
+    system = rules_for(getattr(books, "currency", "USD")) + "\n\n" + books.about
     log, steps = [], []
     draft = None
     used = 0

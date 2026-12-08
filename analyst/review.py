@@ -477,6 +477,24 @@ def corrected_line(proposed: str) -> str:
     return f"Corrected figure, not the books figure: {text}."
 
 
+def _numbers(text: str) -> list[float]:
+    text = REFERENCE.sub(" ", re.sub(r"(?<=\d),(?=\d{3})", "", text or ""))
+    return [float(x) for x in NUMBER.findall(text)]
+
+
+def backed(proposed: str, sources: list[str]) -> bool:
+    """Whether every figure in a replacement answer appears in the rows the draft or the reviewer's checks
+    returned: a misread is fixed only with what the books themselves say. Small whole numbers (counts,
+    days, months) are let through, since a count is read off the rows rather than printed in them."""
+    have = {round(abs(v), 2) for t in sources for v in _numbers(t)}
+    for v in _numbers(proposed):
+        if v.is_integer() and abs(v) < 100:
+            continue
+        if round(abs(v), 2) not in have:
+            return False
+    return bool(proposed.strip())
+
+
 def revised(answer, proposed: str):
     """The reviewer's restated answer, used only when it starts with the books figure and keeps every
     number the original answer gave."""
@@ -528,9 +546,24 @@ INVESTIGATE_SCHEMA = {
         "answer": {"type": "string",
                    "description": "final only: the restated answer, or empty to keep the drafted one. When "
                                   "status is 'answer', the answer itself."},
+        "fixes": {"type": "string", "enum": ["nothing", "misread", "books"],
+                  "description": "final only: 'misread' when 'answer' replaces a drafted answer that does not "
+                                 "say what the books say; 'books' when it corrects the books' own figure; "
+                                 "'nothing' when 'answer' is empty."},
     },
-    "required": ["action", "sql", "why", "status", "caveats", "answer"],
+    "required": ["action", "sql", "why", "status", "caveats", "answer", "fixes"],
 }
+
+MISREAD_RULE = (
+    "Separate two kinds of wrong answer. A MISREAD is a draft that does not say what the books say: it "
+    "read the wrong record, row or column (an amount in one currency labelled as another, the wrong deal "
+    "as the newest), left out part of what was asked, or said a record does not exist when the books hold "
+    "it. Then give fixes 'misread' and in 'answer' the whole reply as the books state it, every figure "
+    "taken from the rows above or from a check you ran (run one to compute any sum or count you give); "
+    "code replaces the draft with it. A BOOKS problem is a figure the books hold that is itself wrong (a "
+    "duplicate, a test account): then fixes 'books', the books figure stays first and the corrected one "
+    "goes after it. "
+)
 
 INVESTIGATE_RULES = (
     "Before you write, you may CHECK the books yourself with up to {left} more read-only SELECT queries "
@@ -550,6 +583,7 @@ INVESTIGATE_RULES = (
     "record was committed; use it to say what happened in order. "
     "Read references and memos for what they say. Check only what bears on this answer. When "
     "you have seen enough, give action 'final'. "
+    + MISREAD_RULE +
     "Status: keep the drafted status unless the checks show otherwise. Use 'answer' only when the drafted "
     "reply declined but the warehouse holds the figure in its own fields (give it in 'answer' with its "
     "caveats). A figure that needs records sorted into a group no field records (an industry, a crop, a "

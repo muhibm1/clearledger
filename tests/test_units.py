@@ -118,3 +118,37 @@ def test_dbt_writes_its_output_outside_the_checkout(monkeypatch, tmp_path):
     assert dbt_env()["DBT_TARGET_PATH"] == str(tmp_path / "target")
     monkeypatch.setenv("DBT_TARGET_PATH", "/somewhere/else")
     assert dbt_env()["DBT_TARGET_PATH"] == "/somewhere/else"
+
+
+def test_a_payment_reconciled_later_gets_a_new_version_though_its_write_date_did_not_move():
+    import datetime as dt
+    from clearledger import load
+
+    when = dt.datetime(2026, 1, 12, 9, 0, 0)
+
+    class FakeOdoo:
+        def search_read(self, model, domain, fields):
+            rec = {"id": 1, "write_date": "2026-01-12 09:00:00", "reconciled_invoice_ids": [136, 225]}
+            if fields != ["id", "reconciled_invoice_ids"]:
+                rec["name"] = "PBNK1/2026/00001"
+            out = [rec, {"id": 2, "write_date": "2026-01-13 09:00:00", "reconciled_invoice_ids": [2]}]
+            wanted = [d[2] for d in domain if d[0] == "id"]
+            return [r for r in out if not wanted or r["id"] in wanted[0]]
+
+    class FakeCursor:
+        def __init__(self):
+            self.inserted, self.rowcount = [], 0
+
+        def execute(self, sql, params=None):
+            self.inserted += [params] if sql.startswith("insert") else []
+            self.rowcount = 1
+
+        def fetchall(self):
+            return [(1, when, {"reconciled_invoice_ids": []}),
+                    (2, dt.datetime(2026, 1, 13, 9), {"reconciled_invoice_ids": [2]})]
+
+    cur = FakeCursor()
+    assert load._refresh_links(FakeOdoo(), cur, "account.payment", "account_payment", ["id"], "r1") == 1
+    (odoo_id, at, payload, run_id), = cur.inserted
+    assert odoo_id == 1 and at == when + dt.timedelta(microseconds=1) and '"reconciled_invoice_ids": [136, 225]' in payload
+    assert load._refresh_links(FakeOdoo(), FakeCursor(), "res.partner", "res_partner", ["id"], "r1") == 0

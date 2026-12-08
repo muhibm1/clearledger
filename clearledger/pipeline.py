@@ -16,6 +16,7 @@ from pathlib import Path
 
 import psycopg
 
+from .currency import RAW_SQL, home_currency
 from .load import ensure_schema, extract, new_run_id
 from .monitor import render, run_checks
 
@@ -37,10 +38,13 @@ def dbt_env() -> dict:
             "DBT_LOG_PATH": os.environ.get("DBT_LOG_PATH", str(out / "logs"))}
 
 
-def dbt_build() -> tuple[bool, str]:
+def dbt_build(company_currency: str | None = None) -> tuple[bool, str]:
+    """dbt build, told the currency the books are kept in when the caller read it from the books."""
     dbt = os.path.join(os.path.dirname(sys.executable), "dbt")
-    out = subprocess.run([dbt, "build", "--project-dir", str(ROOT / "dbt"), "--profiles-dir", str(ROOT / "dbt")],
-                         capture_output=True, text=True, env=dbt_env())
+    args = [dbt, "build", "--project-dir", str(ROOT / "dbt"), "--profiles-dir", str(ROOT / "dbt")]
+    if company_currency:
+        args += ["--vars", json.dumps({"company_currency": company_currency})]
+    out = subprocess.run(args, capture_output=True, text=True, env=dbt_env())
     summary = next((line.split("Done. ")[-1] for line in reversed(out.stdout.splitlines()) if "Done." in line),
                    out.stdout[-300:])
     return out.returncode == 0, summary.strip()
@@ -78,7 +82,7 @@ def run_once(conn: psycopg.Connection, odoo_factory, since: dt.date | None = Non
                          (run_id, json.dumps({"error": error}), "incremental"))
             conn.commit()
         if status == "ok":
-            built, summary = dbt_build()
+            built, summary = dbt_build(home_currency(conn, RAW_SQL))
             steps["dbt"] = {"ok": built, "summary": summary}
             status = "ok" if built else "failed"
         results = run_checks(conn, odoo=client if status == "ok" else None)

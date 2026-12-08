@@ -34,7 +34,7 @@ fields (kind, field) as (
            ('order', 'amount_total'), ('order', 'state'), ('order', 'partner_id'), ('order', 'date_order'),
            ('order', 'opportunity_id'), ('order', 'currency_id'),
            ('deal', 'expected_revenue'), ('deal', 'stage_id'), ('deal', 'active'), ('deal', 'probability'),
-           ('deal', 'partner_id'), ('deal', 'date_closed'),
+           ('deal', 'partner_id'), ('deal', 'date_closed'), ('deal', 'name'),
            ('payment', 'amount'), ('payment', 'amount_company_currency_signed'), ('payment', 'state'),
            ('payment', 'partner_id'), ('payment', 'date'), ('payment', 'currency_id'),
            ('partner', 'active'), ('partner', 'name'), ('partner', 'commercial_partner_id')

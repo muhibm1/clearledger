@@ -14,7 +14,7 @@ import uuid
 import psycopg
 
 from .odoo import Odoo
-from .sources import DOMAINS, SOURCES, table_name
+from .sources import COMPUTED_LINKS, DOMAINS, SOURCES, table_name
 
 DDL = """
 create schema if not exists raw;
@@ -58,6 +58,36 @@ def _fields(present: dict[str, bool], model: str) -> list[str]:
 def _watermark(cur, table: str):
     cur.execute(f"select max(write_date) from raw.{table}")
     return cur.fetchone()[0]
+
+
+def _refresh_links(odoo: Odoo, cur, model: str, table: str, fields: list[str], run_id: str) -> int:
+    """New versions for records whose computed links changed without moving their write_date.
+
+    Reconciling a payment to an invoice after both were posted changes the payment's
+    reconciled_invoice_ids but not its write_date, so a write_date scan never sees it. Every record's
+    links are compared with its latest stored version; a record whose links differ is stored again,
+    one microsecond after that version, with the payload Odoo returns now."""
+    links = COMPUTED_LINKS.get(model)
+    if not links:
+        return 0
+    cur.execute(f"select distinct on (odoo_id) odoo_id, write_date, payload from raw.{table} "
+                "order by odoo_id, write_date desc")
+    stored = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+    stale = [rec["id"] for rec in odoo.search_read(model, list(DOMAINS.get(model, [])), ["id", *links])
+             if rec["id"] in stored and any(_link_ids(rec.get(f)) != _link_ids(stored[rec["id"]][1].get(f))
+                                            for f in links)]
+    new = 0
+    for rec in odoo.search_read(model, [("id", "in", stale)], fields) if stale else []:
+        at = max(stored[rec["id"]][0] + dt.timedelta(microseconds=1),
+                 dt.datetime.fromisoformat(str(rec["write_date"])))
+        cur.execute(f"insert into raw.{table} (odoo_id, write_date, payload, run_id) "
+                    "values (%s, %s, %s, %s) on conflict do nothing", (rec["id"], at, json.dumps(rec), run_id))
+        new += cur.rowcount
+    return new
+
+
+def _link_ids(value) -> list:
+    return sorted(value) if isinstance(value, list) else []
 
 
 def ensure_schema(conn: psycopg.Connection) -> None:
@@ -110,6 +140,7 @@ def extract(odoo: Odoo, conn: psycopg.Connection, full: bool = False,
                         "values (%s, %s, %s, %s) on conflict do nothing",
                         (rec["id"], rec["write_date"], json.dumps(rec), run_id))
                     new += cur.rowcount
+                new += _refresh_links(odoo, cur, model, t, fields, run_id) if not full else 0
                 counts[model] = new
                 # Hard deletes leave no trace in a write_date scan, so compare ids.
                 live = set(odoo.execute(model, "search", DOMAINS.get(model, [])))

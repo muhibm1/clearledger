@@ -285,7 +285,7 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
                   "(an amount and which invoice, a customer and a figure; what was ordered, invoiced and unpaid), "
                   "the answer is one string that states every part with its figure, naming the order, invoice, "
                   "customer or deal from the rows; an amount on a record in another currency is given in that "
-                  "currency as well as in USD. Nothing asked for may sit only in the explanation. If several rows share the top value, say they "
+                  f"currency as well as in {dom.currency}. Nothing asked for may sit only in the explanation. If several rows share the top value, say they "
                   "are tied and name them all. Decline only when the question asks for something this data "
                   "does not hold, or the query was the wrong one; when you decline, say in one sentence what "
                   "is missing and give the nearest figure the warehouse does hold with its limit.")
@@ -380,6 +380,13 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
             update.update(status="not_answerable", answer=None)
         elif verdict == "answer" and state["status"] == "not_answerable" and proposed:
             update.update(status="answer", answer=proposed)
+        elif (state["status"] == "answer" and proposed and out.get("fixes") == "misread"
+              and reviewing.backed(proposed, [json.dumps(state.get("rows", []), default=str),
+                                              found.get("records") or "", found.get("ledger_text") or ""]
+                                   + [x.get("found", "") for x in state.get("lookups") or []]
+                                   + [c.get("found", "") for c in out.get("checks", [])])):
+            # The draft misread the books and every figure of the replacement is in rows the books returned.
+            update["answer"] = proposed
         elif state["status"] == "answer" and proposed:
             # The headline is the books figure. A restatement must start with it and keep every figure the
             # answer gave; a corrected figure put first goes into a caveat instead.
@@ -388,7 +395,8 @@ def build(dom: Domain, model, *, context: bool = True, retriever: Retriever | No
                 update["answer"] = restated
             elif not reviewing.books_first(state.get("answer"), proposed):
                 caveats.insert(0, reviewing.corrected_line(proposed))
-        caveats, marked = ledgers.enforce(entries, caveats)
+        caveats, marked = ledgers.enforce(entries, caveats, update.get("answer", state.get("answer"))
+                                          if update.get("status", state.get("status")) == "answer" else None)
         update.update(caveats=caveats, ledger=marked,
                       explanation=reviewing.join(state.get("explanation", ""), caveats))
         return update
