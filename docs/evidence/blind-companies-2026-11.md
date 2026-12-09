@@ -22,7 +22,7 @@ written from Odoo itself and frozen with a hash before scoring:
 5. A company scored once becomes development data. Its misses feed the next round, and the next
    score comes from a new company.
 
-Runs cut off by the subscription's usage limit were set aside unread and rerun in full with the same
+Runs cut off by a usage limit were set aside unread and rerun in full with the same
 frozen code. Each company's `runs/FREEZE.txt` records this.
 
 ## Results
@@ -195,7 +195,7 @@ Guardrails:
 - Findings go to `marts.onboarding_findings`. The review step reads them next to
   `marts.data_issues`, and the analyst's retrieval reads them as documents.
 - Nothing changes a figure. The figure is always what the books say, and caveats sit beside it.
-- The pass calls the model about five times per company, on the subscription.
+- The pass calls the model about five times per company.
 
 ## Files
 

@@ -1,4 +1,4 @@
-/* Design tokens, taken from Auspex: colour, type, space, radius, elevation and motion, for both themes.
+/* Design tokens: colour, type, space, radius, elevation and motion, for both themes.
    Light is the default; dark follows the system setting until the theme button sets
    <html data-theme="light|dark">. Every component reads these names, never raw values. */
 

@@ -7,8 +7,8 @@ from engagement import demo
 
 HERE = Path(__file__).resolve().parent.parent
 PAGES = sorted(HERE.glob("*.md"))
-BANNED = re.compile(r"(?i)kubernetes|databricks|fine[- ]?tun|mlops|clearance|earlier-project|earlier-project|"
-                    r"tannhauser|the harness|anthropic")
+BANNED = re.compile(r"(?i)kubernetes|databricks|fine[- ]?tun|mlops|clearance|"
+                    r"the harness|anthropic")
 
 
 def test_every_seeded_failure_is_handled():

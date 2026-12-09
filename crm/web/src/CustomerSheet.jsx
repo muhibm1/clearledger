@@ -1,6 +1,6 @@
 // The customer sidebar: both sides of one customer. The CRM side (open pipeline, deals won)
 // and the ERP side (each won deal followed to cash, invoices, payments, what is late).
-// The slide-in, focus handling and Escape come from Auspex's DetailSheet. Records the voice
+// The slide-in, focus handling and Escape come from the shared detail-sheet styles. Records the voice
 // agent just cited are lit up.
 
 import { useEffect, useRef } from 'react';
