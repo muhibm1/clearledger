@@ -18,6 +18,9 @@ DETAIL_CHARS = 300
 REFS_SHOWN = 6
 NOTES_PER_ENTRY = 3
 NOTE_CHARS = 220
+# Detector rows that state a structural fact read straight from the books' own links (no judgement), so a
+# figure holding their records must disclose them like a verified finding.
+CODE_VERIFIED = {"billed_outside_order_list", "invoice_differs_by_rounding"}
 KINDS = ("invoice", "payment", "order", "deal", "customer")
 RECORD_KINDS = ("invoice", "payment", "order", "deal")
 
@@ -353,7 +356,8 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
             "type": item.get("issue_type"), "refs": [r for r in dict.fromkeys(refs) if r],
             "customer": item.get("customer_name") or "", "overlap_amount": amount, "overlap_count": count,
             "detail": (item.get("detail") or "").strip(), "on_measure": on_measure,
-            "verified": bool(item.get("verified")) if finding else False, "inside": inside, "via": via,
+            "verified": bool(item.get("verified")) if finding else item.get("issue_type") in CODE_VERIFIED,
+            "inside": inside, "via": via,
             "none_on_it": bool(none_on_it), "outside": bool(outside), "same_kind": outside == "same kind",
             "reduces": via == "payment", "notes": []}
 

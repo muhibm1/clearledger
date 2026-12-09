@@ -227,6 +227,9 @@ examples:
 
 # How to answer here. Always shown to the model, whatever the question.
 rules:
+  - "What has been invoiced against an order, or how much of it is still to invoice, is the order's own figure: the invoices the order lists (deal_to_cash.invoiced_listed, and not_yet_invoiced_on_order for the remainder), with their count. Invoices that only name the order in their origin text (invoiced_by_origin_only, invoice_origin) are hand-keyed charges the order does not list: give them as a separate figure with their count and total, say they are not in the order's invoice list, and never add them into the order's own invoiced figure or take them off its remainder. A total of what a customer was billed does include them."
+  - "Never say an invoice is linked to an order when intermediate.int_invoices.order_link is 'origin': that invoice only names the order in its origin text and the order does not list it. A group of invoices of one kind (a monthly surcharge, a fee) is described by the whole group: every invoice in it, with the count and total, not a part of it."
+  - "A payment memo, invoice reference or deal name that quotes a customer's words does not make the topic recorded: complaints, satisfaction, service quality and similar are not held, so a question about them is declined even when one memo or note mentions it (name that memo only as the books' own words, never as the answer)."
   - "A question about one named tax (sales tax, VAT, GST, a food and beverage tax) is answered from tax_amount or amount_tax_in_invoice_currency on the invoices it covers: Odoo keeps one tax figure per invoice, so give that figure and say it is all the tax on those invoices. Do not decline it."
   - "A record with a missing date (a won deal with no closed_on) is counted in a figure for the whole year, since the books cover this year only, and the answer says how many had no date. For a narrower period (a quarter, a month) it cannot be placed: leave it out of the figure and say how many undated records were left out."
   - "A figure is computed as the books record it. Never filter out a record because a note, an issue or a finding says it is wrong (a deposit, a duplicate, a test account, another company's payment): it stays in the query, and the review step states the problem beside the figure with the figure without it. Leave a record out only when the question itself names it or asks to exclude it."
@@ -254,6 +257,7 @@ rules:
   - "An invoice settled by a contra (offset against a bill we owe that party as our supplier) brought in no cash: say it is settled by offset, that we owed that party for the bill, and that the purchase side belongs in payables, which these books do not hold."
 # What this warehouse does not hold at all, so a question that needs it cannot be answered from it.
 not_loaded:
+  - customer complaints, satisfaction and service quality (a memo may quote a customer, but no record holds them)
   - partner tags and labels, and parent or subsidiary links between companies
   - the text of an invoice's payment terms and notes (only the due dates of its installments)
   - quantities, hours and line items on orders and invoices

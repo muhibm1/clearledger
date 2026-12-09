@@ -35,6 +35,14 @@ models:
         tests: [unique, not_null]
       - name: not_yet_invoiced
         description: Ordered value not yet invoiced (never negative).
+      - name: invoiced_listed
+        description: Part of invoiced that the order's own invoice list holds (the invoices Odoo ties to the order).
+      - name: invoiced_by_origin_only
+        description: Part of invoiced made up of invoices that only name the order in their origin text and that the order does not list (hand-keyed charges such as surcharges). The order's own totals leave them out; invoiced counts them.
+      - name: not_yet_invoiced_on_order
+        description: Ordered value minus invoiced_listed, never negative. The order's own remainder, as Odoo tracks it; not_yet_invoiced also takes off the origin-only invoices.
+      - name: origin_only_invoice_ids
+        description: The invoices behind invoiced_by_origin_only.
       - name: possible_unlinked_invoice_ids
         description: Posted invoices of the same customer that no order lists and that fit in what is not yet invoiced. A rebill or a hand-made invoice for this order, to be linked in Odoo by a person; not counted in invoiced.
       - name: cancelled_invoice_ids
