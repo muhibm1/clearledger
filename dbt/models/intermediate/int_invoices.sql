@@ -14,8 +14,8 @@ by_origin as (
     where i.invoice_id not in (select invoice_id from linked)
 ),
 orders as (
-    select distinct on (invoice_id) order_id, deal_id, invoice_id
-    from (select * from linked union all select * from by_origin) u
+    select distinct on (invoice_id) order_id, deal_id, invoice_id, order_link
+    from (select *, 'listed' as order_link from linked union all select *, 'origin' as order_link from by_origin) u
     order by invoice_id, order_id
 ),
 dues as (
@@ -42,6 +42,9 @@ select
     case when ch.first_posted_due_date is not null
          then greatest(0, '{{ var("as_of") }}'::date - ch.first_posted_due_date) end as days_past_first_posted_due,
     o.order_id, o.deal_id,
+    -- 'listed': the order's own invoice list holds it. 'origin': only its origin text names the order (a hand-keyed
+    -- invoice the order does not list, so the order's own totals leave it out). Null: tied to no order.
+    o.order_link,
     i.reference,
     i.amount_untaxed_in_invoice_currency, i.amount_tax_in_invoice_currency,
     round(i.amount * coalesce(i.amount_tax_in_invoice_currency, 0) / nullif(i.amount_in_invoice_currency, 0), 2) as tax_amount,

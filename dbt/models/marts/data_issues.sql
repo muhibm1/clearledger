@@ -657,6 +657,54 @@ where abs(b.billed - b.amount_total) >= 1
     = (select string_agg(ch, '' order by ch) from regexp_split_to_table(to_char(b.amount_total, 'FM9999999990.00'), '') ch)
 
 union all
+-- Billed against an order only by its origin text: the order's own invoice list does not hold the invoice, so the
+-- order's invoiced and still-to-invoice figures leave it out while every customer or company total counts it.
+-- One row per customer, order and kind of charge (the first two words of the reference once dates and numbers
+-- are stripped), so a charge keyed by hand every month reads as one problem with its total, not as many.
+select 'billed_outside_order_list', 'invoice', string_agg(g.invoice_ref, ', ' order by g.invoice_date, g.invoice_ref),
+    g.customer_key, g.customer_name, min(g.invoice_date), sum(g.amount_open),
+    array['billed', 'open', 'past_due', 'deals', 'counts'],
+    format('%s invoice%s (%s) to %s, %s %s in all, name%s order %s as the origin but %s not in its invoice list: %s. The order''s own figures leave %s out (its listed invoices come to %s of %s ordered), while any total of what the customer was billed counts %s. Say which of the two a figure uses; the order''s own remainder is not reduced by %s.',
+        count(*), case when count(*) = 1 then '' else 's' end,
+        case when count(*) <= 8 then string_agg(g.invoice_ref, ', ' order by g.invoice_date, g.invoice_ref)
+             else array_to_string((array_agg(g.invoice_ref order by g.invoice_date, g.invoice_ref))[1:4], ', ') || ' and ' || (count(*) - 4) || ' more' end,
+        g.customer_name, to_char(sum(g.amount), 'FM999,999,990.00'), {{ cur }},
+        case when count(*) = 1 then 's' else '' end, g.order_ref,
+        case when count(*) = 1 then 'is' else 'are' end,
+        case when g.family <> '' then 'charges of kind "' || g.family || '" keyed by hand' else 'keyed by hand' end,
+        case when count(*) = 1 then 'it' else 'them' end,
+        to_char(max(g.listed_total), 'FM999,999,990.00'), to_char(max(g.amount_total), 'FM999,999,990.00'),
+        case when count(*) = 1 then 'it' else 'them' end,
+        case when count(*) = 1 then 'it' else 'them' end)
+from (
+    select i.invoice_id, i.invoice_ref, i.invoice_date, i.amount, i.amount_open, i.customer_key, i.customer_name,
+        o.order_ref, o.amount_total,
+        trim(array_to_string((regexp_split_to_array(trim(regexp_replace(regexp_replace(lower(coalesce(i.reference, '')),
+            '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*', '', 'g'), '[^a-z]+', ' ', 'g')), ' '))[1:2], ' ')) as family,
+        (select coalesce(sum(l.amount), 0) from inv l where l.order_link = 'listed' and l.order_id = o.order_id) as listed_total
+    from inv i join {{ ref('stg_orders') }} o on o.order_id = i.order_id
+    where i.order_link = 'origin' and i.move_type = 'out_invoice' and o.state in ('sale', 'done')
+) g
+group by g.customer_key, g.customer_name, g.order_ref, g.family
+
+union all
+-- An order and its invoices that differ by under a unit of currency: a rounding or keying slip of cents, not real
+-- over- or under-billing and not an invoice still to come.
+select 'invoice_differs_by_rounding', 'invoice', b.invoice_refs, b.customer_key, b.customer_name, b.order_date, b.billed - b.amount_total,
+    array['billed', 'deals', 'open'],
+    format('Order %s (%s) totals %s %s but its invoices (%s) come to %s: %s by %s. A gap this small is a rounding or keying difference in the cents, not real over-billing and not an invoice still to come.',
+        b.order_ref, b.customer_name, to_char(b.amount_total, 'FM999,999,990.00'), b.currency, b.invoice_refs,
+        to_char(b.billed, 'FM999,999,990.00'), case when b.billed < b.amount_total then 'under-billed' else 'over-billed' end,
+        to_char(abs(b.amount_total - b.billed), 'FM999,999,990.00'))
+from (select o.order_ref, o.order_date, o.amount_total, o.currency, c.customer_key, c.customer_name,
+             sum(i.amount_in_invoice_currency) as billed, string_agg(i.invoice_ref, ', ') as invoice_refs
+      from {{ ref('stg_orders') }} o join inv i on i.order_id = o.order_id and i.order_link = 'listed'
+        join partner_cust c on c.partner_id = o.partner_id
+      where o.state in ('sale', 'done') and i.move_type = 'out_invoice' and i.currency = o.currency
+      group by o.order_ref, o.order_date, o.amount_total, o.currency, c.customer_key, c.customer_name) b
+where abs(b.billed - b.amount_total) between 0.005 and 0.99
+
+union all
 -- A customer known under another name.
 select 'customer_renamed', 'customer', c.customer_name, c.customer_key, c.customer_name, null::date, null::numeric,
     array['counts'],

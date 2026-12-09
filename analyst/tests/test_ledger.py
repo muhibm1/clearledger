@@ -273,3 +273,15 @@ def test_what_a_finding_means_is_not_held_to_the_rows_its_check_returns():
          "what_happened": "Paid 7,385 on 2026-03-02.", "means": "Cash without it is 52,615.00."}
     assert onboard.verify(f, rows)[0]
     assert not onboard.verify({**f, "what_happened": "Paid 7,000 first."}, rows)[0]
+
+
+def test_a_billed_outside_order_row_is_required_but_an_ordinary_detector_row_is_not():
+    """A structural detector row (an invoice the order does not list) must be disclosed; other detector rows stay optional."""
+    cols = {k: f"{k}_ids" for k in ledger.KINDS}
+    figure = {"invoice": {7}, "payment": set(), "order": set(), "deal": set(), "customer": set()}
+    primary = [(7, 620.0, "c1", [], [], [7], [])]
+    for kind, expect in (("billed_outside_order_list", True), ("possible_duplicate_invoice", False)):
+        item = {"issue_type": kind, "entity_ref": "INV/7", "customer_name": "C", "detail": "x", "affects": ["billed"],
+                cols["invoice"]: [7]}
+        e = ledger._entry(item, figure, set(), primary, "billed", {"billed"}, True, True)
+        assert e is not None and ledger.required(e) is expect
