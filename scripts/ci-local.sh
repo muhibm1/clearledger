@@ -6,7 +6,7 @@
 #
 # Every check runs on its own copy of the demo stack, so your own stack is never
 # touched: Odoo 17 installed in build/odoo-ci and serving on port 8169 (episodes
-# on 8170), and the databases acme_ci, warehouse_ci, adsdemo_ci, vtgolden_ci and
+# on 8170), and the databases acme_ci (the source Voight freezes), warehouse_ci, adsdemo_ci, vtgolden_ci and
 # vte_ci_*, with the reader roles clearledger_reader_ci and ads_reader_ci. The
 # script refuses to start if any of those names is a real one or already exists,
 # and on exit, on a failure and on INT or TERM it stops its Odoo servers and drops
@@ -32,7 +32,7 @@ export PGHOST="${PGHOST:-/tmp}" PGUSER="${PGUSER:-odoo}"
 # The CI's own names. They are set here, not taken from your environment.
 export ODOO_HOME="$repo_folder/build/odoo-ci" ODOO_DB=acme_ci ODOO_HTTP_PORT=8169
 export ODOO_URL="http://localhost:8169" VOIGHT_ODOO_PORT=8170
-export VOIGHT_GOLDEN_DB=vtgolden_ci VOIGHT_DB_PREFIX=vte_ci_
+export VOIGHT_GOLDEN_DB=vtgolden_ci VOIGHT_DB_PREFIX=vte_ci_ VOIGHT_SOURCE_DB=acme_ci
 export CLEARLEDGER_PGDATABASE=warehouse_ci CLEARLEDGER_PGHOST="$PGHOST" CLEARLEDGER_PGUSER="$PGUSER"
 export CLEARLEDGER_DSN="host=$PGHOST dbname=warehouse_ci user=$PGUSER"
 export ANALYST_ADS_DSN="host=$PGHOST dbname=adsdemo_ci user=$PGUSER"
@@ -42,6 +42,25 @@ export CLEARLEDGER_DRILL_ODOO_STOP="scripts/odoo-local.sh stop"
 export CLEARLEDGER_DRILL_ODOO_START="scripts/odoo-local.sh start"
 ci_dbs=(acme_ci warehouse_ci adsdemo_ci vtgolden_ci)
 ci_roles=(clearledger_reader_ci ads_reader_ci)
+
+# Fail fast: every setting the ten checks read must be set here, and no part of it may be one of
+# the real names (a database, role, port or the real Odoo folder). The code falls back to those
+# names when a setting is missing, so a missing one would reach the real stack.
+settings=(PGHOST PGUSER ODOO_HOME ODOO_DB ODOO_HTTP_PORT ODOO_URL VOIGHT_ODOO_PORT VOIGHT_GOLDEN_DB
+  VOIGHT_DB_PREFIX VOIGHT_SOURCE_DB CLEARLEDGER_PGDATABASE CLEARLEDGER_PGHOST CLEARLEDGER_PGUSER
+  CLEARLEDGER_DSN ANALYST_ADS_DSN REMIT_TEST_ADMIN_DSN CLEARLEDGER_READER_ROLE ANALYST_ADS_READER_ROLE
+  CLEARLEDGER_DRILL_ODOO_STOP CLEARLEDGER_DRILL_ODOO_START)
+real_names=(acme warehouse adsdemo vtgolden vte_ clearledger_reader ads_reader 8069 8070 8072 .odoo)
+for setting in "${settings[@]}"; do
+  value="${(P)setting:-}"
+  [[ -n "$value" ]] || { echo "ci-local: $setting is not set; refusing to run."; exit 1; }
+  for word in ${(s: :)${value//[=:\/]/ }}; do
+    if (( ${real_names[(Ie)$word]} )); then
+      echo "ci-local: $setting resolves to the real name $word; refusing to run."
+      exit 1
+    fi
+  done
+done
 
 checks=(
   "Odoo 17 install and the demo company"
@@ -73,10 +92,6 @@ if [[ -n "$skip_reason" ]]; then
 fi
 
 # Refuse to start rather than touch anything that is not this run's own.
-real_names=(acme warehouse adsdemo vtgolden vte_ clearledger_reader ads_reader)
-for name in "$ODOO_DB" "$CLEARLEDGER_PGDATABASE" adsdemo_ci "$VOIGHT_GOLDEN_DB" "$VOIGHT_DB_PREFIX" "${ci_roles[@]}"; do
-  if (( ${real_names[(Ie)$name]} )); then echo "ci-local: $name is a real name; refusing to run."; exit 1; fi
-done
 existing="$(sql "select string_agg(datname, ' ') from pg_database where datname in ('${(j:',':)ci_dbs}') or datname like 'vte\_ci\_%'")"
 existing+="$(sql "select string_agg(rolname, ' ') from pg_roles where rolname in ('${(j:',':)ci_roles}')")"
 if [[ -n "$existing" ]]; then

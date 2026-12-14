@@ -126,12 +126,13 @@ Without the `simulate` step the database-backed analyst tests fail with `databas
 CI runs on your machine before each push: `./scripts/ci-local.sh` runs the same checks as
 [CI](.github/workflows/ci.yml), on its own copy of the stack: Odoo in `build/odoo-ci` on port 8169,
 and the databases `acme_ci`, `warehouse_ci`, `adsdemo_ci`, `vtgolden_ci` and `vte_ci_*`, which it
-creates and drops. It never touches `acme`, `warehouse` or `adsdemo`, and it refuses to start if any
-of its names already exists. The first run installs Odoo 17
+creates and drops. It never touches `acme`, `warehouse` or `adsdemo`: it refuses to start if any setting the checks
+read is missing or names one of the real databases, roles or ports, or if any of its own names
+already exists. The first run installs Odoo 17
 into `build/odoo-ci` (about 1.3 GB, a few minutes), and later runs reuse it. It needs Python 3.11
 and a Postgres server; without them it lists each check as skipped. It sets those names through settings the code reads, and each setting defaults to the
 usual name, so the commands above are unchanged (`ODOO_DB`, `ODOO_HOME`, `ODOO_HTTP_PORT`, `CLEARLEDGER_DSN`, `CLEARLEDGER_PGDATABASE`,
-`ANALYST_ADS_DSN`, `VOIGHT_GOLDEN_DB`, `VOIGHT_DB_PREFIX`, `VOIGHT_ODOO_PORT`,
+`ANALYST_ADS_DSN`, `VOIGHT_SOURCE_DB`, `VOIGHT_GOLDEN_DB`, `VOIGHT_DB_PREFIX`, `VOIGHT_ODOO_PORT`,
 `CLEARLEDGER_READER_ROLE`, `ANALYST_ADS_READER_ROLE`). Turn on the pre-push hook once per clone with
 `git config core.hooksPath scripts/hooks`. GitHub runs every check once a week, on Monday, as a
 second opinion on a clean machine.
