@@ -46,8 +46,15 @@ def test_a_live_step_that_fails_makes_the_exit_code_one(no_stack, monkeypatch):
 
 
 def test_a_skipped_guard_does_not_fail_the_run(no_stack, monkeypatch):
-    monkeypatch.setattr(walkthrough, "changelens_guard", lambda: (None, "skipped: dbt or changelens is not installed"))
+    monkeypatch.setattr(walkthrough, "changelens_guard", lambda: (None, "skipped: dbt is not installed"))
     assert walkthrough.main([]) == 0
+
+
+def test_the_change_guard_runs_from_this_repository():
+    # The guard is the copy in clearledger/changelens, so it needs only dbt from this environment.
+    ok, what = walkthrough.changelens_guard()
+    assert ok is True, what
+    assert what.startswith("BLOCK")
 
 
 def test_no_subcommand_still_runs_the_original_demo_cli():

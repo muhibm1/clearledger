@@ -3,6 +3,12 @@ psycopg[binary]==3.2.3   # LGPL-3.0
 dbt-core==1.8.8          # Apache-2.0
 dbt-postgres==1.8.2      # Apache-2.0
 pytest==8.3.3            # MIT
-mcp==2.3.0               # MIT, serves the agent tools (ChangeLens needs it too)
-# ChangeLens (Apache-2.0) for lineage and change checks, pinned to a commit
-changelens @ git+https://github.com/muhibm1/changelens@54386a4e3e0095e8062983a20b31a24d0dec47cb
+mcp==2.3.0               # MIT, serves the agent tools
+# The change guard in clearledger/changelens (Apache-2.0, see its NOTICE) needs these.
+# sqlglot and PyYAML match analyst/requirements.txt, which installs on top of this file.
+duckdb==2.0.1            # MIT, the guard's graph store
+sqlglot==25.24.5         # MIT, column-level lineage from the dbt SQL
+PyYAML==6.0.2            # MIT, changelens.yaml and the constraint files
+pydantic==2.14.4         # MIT, reads changelens.yaml
+typer==0.29.3            # MIT, the guard's command line
+rich==15.0.0             # MIT, the guard's printed verdict

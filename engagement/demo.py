@@ -146,15 +146,15 @@ TRAPS = [
 
 
 def changelens_guard():
-    bin_dir = Path(sys.executable).parent
-    dbt, changelens = bin_dir / "dbt", bin_dir / "changelens"
-    if not (dbt.exists() and changelens.exists()):
-        return None, "skipped: dbt or changelens is not installed in this environment"
+    dbt = Path(sys.executable).parent / "dbt"
+    if not dbt.exists():
+        return None, "skipped: dbt is not installed in this environment"
     env = {**os.environ, "NO_COLOR": "1", "COLUMNS": "200"}
+    guard = [sys.executable, "-m", "clearledger.changelens"]
     steps = [
         [str(dbt), "parse", "--profiles-dir", ".", "--quiet"],
-        [str(changelens), "sync"],
-        [str(changelens), "preflight", "--intent", "drop the late_over_90 column from receivables_aging"],
+        [*guard, "sync"],
+        [*guard, "preflight", "--intent", "drop the late_over_90 column from receivables_aging"],
     ]
     out = ""
     for i, cmd in enumerate(steps):
@@ -162,7 +162,7 @@ def changelens_guard():
                            capture_output=True, text=True, timeout=180)
         out = r.stdout + r.stderr
         if i < 2 and r.returncode != 0:
-            return False, f"{Path(cmd[0]).name} failed: {out.strip().splitlines()[-1:]}"
+            return False, f"{('dbt parse', 'changelens sync')[i]} failed: {out.strip().splitlines()[-1:]}"
     first = out.strip().splitlines()[0] if out.strip() else ""
     ok = first.startswith("BLOCK") and "month_end_close" in out and "collections_queue" in out
     return ok, (f"{first.split('  pf_')[0].strip()}: reaches month_end_close and collections_queue, "

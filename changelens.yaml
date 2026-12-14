@@ -11,5 +11,3 @@ adapters:
     dir: changelens/incidents
 retrieval:
   ranker: bm25
-review:
-  provider: stub

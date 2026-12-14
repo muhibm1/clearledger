@@ -48,7 +48,7 @@ Follows one finance question through four steps on one warehouse: trace a receiv
 | LIVE | Ran now against the real thing: the warehouse at `CLEARLEDGER_DSN`, ChangeLens, or the service at `AGENT_HARBOR_URL`. |
 | STUB | Ran now with a scripted stand-in for the language model. The analyst's graph, SQL checks, execution on the warehouse and citation checks are real; only the model's two replies are scripted. |
 | RECORDED | Read from a file an earlier real run wrote. The output names the file, and says what it is when it differs from the live step (the trace recording is a `revenue_by_customer` trace; the Agent Harbor snapshot is the cap-refusal drill on the echo agent with a stub model). |
-| SKIPPED | Not run, with the reason (no warehouse, no analyst environment, no `dbt` or `changelens`). |
+| SKIPPED | Not run, with the reason (no warehouse, no analyst environment, no `dbt`). |
 
 Step 2 runs in the analyst's own environment, `CLEARLEDGER_ANALYST_PYTHON` (default `.venv-analyst/bin/python`), because its pins break dbt. Set `AGENT_HARBOR_URL` to send the question to a running Agent Harbor service; otherwise step 4 reads `engagement/recorded/agent-harbor-cap.json`. To see the refusal happen live, start Agent Harbor on the analyst with a cap smaller than one run (`AGENT_HARBOR_AGENT=analyst AGENT_HARBOR_DAILY_CAP_USD=0.001`, see its README) and run the walkthrough twice: the first run is accepted and spends the cap, the second is refused with 429 `cost_cap`. `--via cli` has the analyst call the local `claude` command line instead of the scripted model. Exit code: 1 if a LIVE or a STUB step fails (a STUB step runs real SQL, so its failure is real); RECORDED and SKIPPED never fail the run.
 
@@ -76,6 +76,6 @@ Configuration is by environment variables only: `CLEARLEDGER_DSN` (warehouse, de
 | Pipeline and warehouse | `clearledger/`, `dbt/` | Reads Odoo through its API, keeps every version, builds finance tables with 23 checks |
 | Trace | `clearledger trace` | Turns any finance number back into the invoices and payments behind it |
 | Remit | `remit/` | The collections agent: plans, drafts, waits for a person, writes to Odoo once |
-| Change guard | ChangeLens, `changelens/` | Says what a change to a finance table would break and who must sign off |
+| Change guard | ChangeLens, `clearledger/changelens/` (its rules and incidents in `changelens/`) | Says what a change to a finance table would break and who must sign off |
 | Drills | `clearledger/drills.py` | Breaks the pipeline five ways on purpose and checks each is caught |
 | Voight | `voight/` | A practice copy of the books for training finance agents; proposed as phase two |

@@ -150,8 +150,8 @@ references it gave: each must say `ok`.
 ## Before changing a model
 
 ```bash
-.venv/bin/changelens sync
-.venv/bin/changelens preflight --intent "drop the late_over_90 column from receivables_aging"
+.venv/bin/python -m clearledger.changelens sync
+.venv/bin/python -m clearledger.changelens preflight --intent "drop the late_over_90 column from receivables_aging"
 ```
 
 ChangeLens names what the change reaches (month-end close, the collections queue),

@@ -21,6 +21,62 @@ set -euo pipefail
 
 repo_folder="${0:A:h:h}"
 cd "$repo_folder"
+
+# The real stack's names: a database, role, port or the real Odoo folder.
+real_names=(acme warehouse adsdemo vtgolden vte_ clearledger_reader ads_reader 8069 8070 8072 .odoo)
+# Prints the first real name in a setting's value and succeeds, or fails when there is none.
+# Words are split on = : / ' " ? & @ and spaces, so key-value, quoted and URI forms of a DSN are
+# all read. A path inside this repository is read from the repository down, so a clone under a
+# folder such as /Users/x/acme/ is not refused for that folder's name.
+real_word() {
+  local value="${1//$repo_folder\//}" word
+  for word in ${(s: :)value//[=:\/\'\"?&@]/ }; do
+    if (( ${real_names[(Ie)$word]} )); then
+      echo "$word"
+      return 0
+    fi
+  done
+  return 1
+}
+# Runs real_word on values it must accept and values it must refuse, with a repository under a
+# folder named like a real database. ./scripts/ci-local.sh --self-test runs only this.
+self_test() {
+  local repo_folder=/Users/x/acme/clearledger value want got failed=0
+  local -a cases=(
+    "host=/tmp dbname=warehouse_ci user=odoo" ""
+    "dbname='warehouse_ci'" ""
+    'dbname="acme_ci" user=odoo' ""
+    "postgresql://odoo@/warehouse_ci?host=/tmp" ""
+    "postgresql://odoo@localhost:5432/adsdemo_ci?user=odoo&sslmode=disable" ""
+    "/Users/x/acme/clearledger/build/odoo-ci" ""
+    "http://localhost:8169" ""
+    "vte_ci_" ""
+    "host=/tmp dbname=warehouse user=odoo" warehouse
+    "dbname='warehouse'" warehouse
+    'dbname="acme" user=odoo' acme
+    "postgresql://odoo@/warehouse?host=/tmp" warehouse
+    "postgresql://odoo@localhost:5432/acme" acme
+    "postgresql:///x_ci?user=ads_reader&host=/tmp" ads_reader
+    "/Users/x/acme/clearledger/.odoo" .odoo
+    "/Users/x/acme/elsewhere/odoo" acme
+    "http://localhost:8069" 8069
+  )
+  for value want in "${cases[@]}"; do
+    got="$(real_word "$value")" || got=""
+    if [[ "$got" != "$want" ]]; then
+      echo "ci-local self-test: '$value' gave '$got', expected '$want'"
+      failed=1
+    fi
+  done
+  return $failed
+}
+if [[ "${1:-}" == --self-test ]]; then
+  self_test
+  echo "ci-local self-test passed."
+  exit 0
+fi
+self_test || { echo "ci-local: the guard's own self-test failed; refusing to run."; exit 1; }
+
 mkdir -p build
 rm -f build/ci-local.passed
 # Read before the checks run, so a commit made meanwhile is never recorded
@@ -44,22 +100,19 @@ ci_dbs=(acme_ci warehouse_ci adsdemo_ci vtgolden_ci)
 ci_roles=(clearledger_reader_ci ads_reader_ci)
 
 # Fail fast: every setting the ten checks read must be set here, and no part of it may be one of
-# the real names (a database, role, port or the real Odoo folder). The code falls back to those
-# names when a setting is missing, so a missing one would reach the real stack.
+# the real names (real_word above). The code falls back to those names when a setting is missing,
+# so a missing one would reach the real stack.
 settings=(PGHOST PGUSER ODOO_HOME ODOO_DB ODOO_HTTP_PORT ODOO_URL VOIGHT_ODOO_PORT VOIGHT_GOLDEN_DB
   VOIGHT_DB_PREFIX VOIGHT_SOURCE_DB CLEARLEDGER_PGDATABASE CLEARLEDGER_PGHOST CLEARLEDGER_PGUSER
   CLEARLEDGER_DSN ANALYST_ADS_DSN REMIT_TEST_ADMIN_DSN CLEARLEDGER_READER_ROLE ANALYST_ADS_READER_ROLE
   CLEARLEDGER_DRILL_ODOO_STOP CLEARLEDGER_DRILL_ODOO_START)
-real_names=(acme warehouse adsdemo vtgolden vte_ clearledger_reader ads_reader 8069 8070 8072 .odoo)
 for setting in "${settings[@]}"; do
   value="${(P)setting:-}"
   [[ -n "$value" ]] || { echo "ci-local: $setting is not set; refusing to run."; exit 1; }
-  for word in ${(s: :)${value//[=:\/]/ }}; do
-    if (( ${real_names[(Ie)$word]} )); then
-      echo "ci-local: $setting resolves to the real name $word; refusing to run."
-      exit 1
-    fi
-  done
+  if word="$(real_word "$value")"; then
+    echo "ci-local: $setting resolves to the real name $word; refusing to run."
+    exit 1
+  fi
 done
 
 checks=(
@@ -115,9 +168,9 @@ cleanup() {
   local db role
   for db in "${ci_dbs[@]}" $(sql "select datname from pg_database where datname like 'vte\_ci\_%'"); do
     # An autovacuum worker inside the database refuses a role that is not a superuser; it leaves in moments.
-    local tries=0
-    until dropdb --if-exists --force "$db" 2> /dev/null; do
-      (( ++tries < 40 )) || { echo "Could not drop database $db"; break; }
+    local tries=0 error
+    until error="$(dropdb --if-exists --force "$db" 2>&1)"; do
+      (( ++tries < 40 )) || { echo "Could not drop database $db: $error"; break; }
       sleep 0.25
     done
   done
