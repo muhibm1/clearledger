@@ -42,8 +42,8 @@ Run ChangeLens first. A change that reaches month-end close or the collections q
 and names finance as the team that must sign off.
 
 ```bash
-.venv/bin/changelens sync
-.venv/bin/changelens preflight --intent "<the change, in words>"
+.venv/bin/python -m clearledger.changelens sync
+.venv/bin/python -m clearledger.changelens preflight --intent "<the change, in words>"
 ```
 
 ## When an alert fires

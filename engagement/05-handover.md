@@ -33,7 +33,7 @@ Each passed before we stepped back. Each can be rerun by Halden at any time.
 | Remit writes once, even after a crash | `REMIT_LIVE=1 pytest remit/tests/test_live_odoo.py` (on a copy) | exactly one note in Odoo each time |
 | Drafts pass the checks | `remit/drafts_eval.py` | 24 of 24 with each model tried |
 | A newcomer can run it | [hand-off test](../docs/handoff-test.md) | broken morning fixed in seven commands |
-| Changes are guarded | `changelens preflight` on dropping an aging column | BLOCK, names month-end close and finance |
+| Changes are guarded | `python -m clearledger.changelens preflight` on dropping an aging column | BLOCK, names month-end close and finance |
 
 ## Known limits, said out loud
 

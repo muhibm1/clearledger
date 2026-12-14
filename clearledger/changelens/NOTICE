@@ -1,0 +1,18 @@
+The change guard in this folder
+
+This folder is a copy of part of ChangeLens 0.2.0, taken at commit
+54386a4e3e0095e8062983a20b31a24d0dec47cb. ChangeLens is licensed under the
+Apache License, Version 2.0, in LICENSE next to this file. The rest of this
+repository is under the MIT licence at its root.
+
+Only what this project runs was copied: the `sync` and `preflight` commands and
+the modules they import. Changes from the original:
+- cli.py keeps only those two commands.
+- config.py drops the settings for model review and `postflight_runs`, which this
+  project does not use.
+- Printed hints name the command as `python -m clearledger.changelens sync`
+  (cli.py, verdict.py, retrieval.py), and the markdown verdict no longer points
+  to `changelens history`, a command not copied here (verdict.py).
+- The markdown verdict separates evidence ids with a colon instead of a dash
+  (verdict.py).
+- __main__.py is new, so the guard runs as `python -m clearledger.changelens`.

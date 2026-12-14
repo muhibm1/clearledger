@@ -47,7 +47,7 @@ staging → intermediate → marts
 3. **Model.** dbt turns raw records into three finance tables in US dollars, plus the list of overdue invoices Remit works from. Every row carries the Odoo ids it was built from.
 4. **Check.** `dbt build` runs 29 checks (dbt tests). The build's own total is 51 because it also counts the 22 models it builds: 29 checks plus 22 models. Sixteen hard checks fail the build if the finance tables stop matching Odoo or lose a key. Thirteen warn: twelve source-quality checks that list the real-world mess (a customer entered twice, an invoice changed after posting, euro invoices, a deal marked won with no order, an invoice dated after the as-of date, a payment sent twice, a deleted record and others) and one that lists where payments and invoices disagree. Each is handled in the models and listed for a person to fix at the source. See [docs/checks.md](docs/checks.md).
 5. **Trace.** `clearledger trace` expands a number into its records and checks they add up. A test runs it on every customer and every won deal.
-6. **Guard changes.** [ChangeLens, data change review](https://github.com/muhibm1/changelens) reads the dbt project for column-level lineage, owners and rules. Proposing to drop a column from the aging table returns BLOCK: it names month-end close and the collections queue as the reports that would break, and finance as the team that must sign off ([example](docs/examples/preflight-drop-column.txt)).
+6. **Guard changes.** ChangeLens, the data change review in [`clearledger/changelens/`](clearledger/changelens/), reads the dbt project for column-level lineage, owners and rules, and runs from this repository with no network or model call. Proposing to drop a column from the aging table returns BLOCK: it names month-end close and the collections queue as the reports that would break, and finance as the team that must sign off ([example](docs/examples/preflight-drop-column.txt)).
 7. **Run and watch.** `clearledger run` does one load, build and check under a database lock, so a second run started at the same time skips instead of loading twice. Run it from cron or with `--every`. Five monitors follow each run (a monitor is one check outside dbt, run after the build; `clearledger run` and `clearledger monitor` report one result per monitor, and a report that names four has left one out): did the load succeed, is the data fresh, did any table shrink, did Odoo's fields change, and does the warehouse bill the same total as Odoo itself. Failures go to an alerts file and, if set, a Slack or Teams webhook.
 8. **Break it on purpose.** `clearledger.drills` takes Odoo down mid-schedule, starts two runs at once, adds then deletes a custom field in Odoo, deletes invoices from the warehouse, and lets the data go stale. Each is caught and recovered from ([report](drills/report.json)). Two drills found real problems, written up as postmortems in `changelens/incidents/`: a schema change that waited forever on a reader's lock (INC-002), and lost rows that every dbt check missed because the checks compare the warehouse with itself (INC-004). The fix for the second is the monitor that asks Odoo.
 9. **Let an agent ask.** `clearledger mcp` serves six tools to any AI agent over MCP (the same tools run as `clearledger tool <name>` on the command line): find a customer, summarize what they owe, list invoices, follow won deals to cash, run one read-only query, and check citations. Every row carries the exact Odoo record version it came from, `query` runs as a database role that can only read the modeled tables, and `check_citations` confirms a cited record is real and current. An agent cannot cite what it was not shown, and a person can check any answer without trusting the agent. [`voice/`](voice/README.md) puts the same six tools behind a voice agent on ElevenAgents, with the tools still running next to the warehouse.
@@ -102,7 +102,7 @@ scripts/odoo-local.sh reset          # demo database "acme" with CRM, Sales, Inv
 createdb -h /tmp -U odoo warehouse   # on a standard Ubuntu install: createdb warehouse (uses PGHOST and PGUSER from above)
 .venv/bin/python -m clearledger.demo         # simulate, load three times, dbt build (about 3 minutes)
 .venv/bin/python -m clearledger.cli trace revenue_by_customer northwind
-.venv/bin/python -m pytest -q
+CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1 .venv/bin/python -m pytest -q   # this is your own demo stack
 .venv/bin/python -m clearledger.cli run      # one scheduled run: load, build, monitors
 CLEARLEDGER_DRILL_ODOO_STOP="scripts/odoo-local.sh stop" CLEARLEDGER_DRILL_ODOO_START="scripts/odoo-local.sh start" \
   .venv/bin/python -m clearledger.drills     # the five failure drills (demo stack only)
@@ -118,10 +118,12 @@ python3.11 -m venv .venv-analyst
 .venv-analyst/bin/pip install -r requirements.txt -r analyst/requirements.txt
 export ANALYST_ADS_DSN="host=localhost dbname=adsdemo user=odoo"
 .venv-analyst/bin/python -m analyst.ads.simulate --admin-dsn "host=localhost dbname=postgres user=odoo"
-ANALYST_TESTS=1 ANALYST_TESTS_NEED_DB=1 .venv-analyst/bin/python -m pytest -q analyst
+CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1 ANALYST_TESTS=1 ANALYST_TESTS_NEED_DB=1 .venv-analyst/bin/python -m pytest -q analyst
 ```
 
 Without the `simulate` step the database-backed analyst tests fail with `database "adsdemo" does not exist`.
+
+Tests refuse to start when a database or role setting resolves to one of the stack's usual names (`warehouse`, `acme`, `adsdemo`, `vtgolden` and the two reader roles), because a test run by hand would otherwise fall back to them; the check is in `conftest.py` and `clearledger/real_names.py`. `./scripts/ci-local.sh` sets every one to a `_ci` name, and `CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1` lets the tests run on a stack you built only for this, as in the commands above.
 
 CI runs on your machine before each push: `./scripts/ci-local.sh` runs the same checks as
 [CI](.github/workflows/ci.yml), on its own copy of the stack: Odoo in `build/odoo-ci` on port 8169,
