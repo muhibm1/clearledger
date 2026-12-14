@@ -114,7 +114,12 @@ cleanup() {
   fi
   local db role
   for db in "${ci_dbs[@]}" $(sql "select datname from pg_database where datname like 'vte\_ci\_%'"); do
-    dropdb --if-exists --force "$db" || echo "Could not drop database $db"
+    # An autovacuum worker inside the database refuses a role that is not a superuser; it leaves in moments.
+    local tries=0
+    until dropdb --if-exists --force "$db" 2> /dev/null; do
+      (( ++tries < 40 )) || { echo "Could not drop database $db"; break; }
+      sleep 0.25
+    done
   done
   for role in "${ci_roles[@]}"; do
     sql "drop role if exists $role" || echo "Could not drop role $role"
