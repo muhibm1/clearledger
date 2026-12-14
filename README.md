@@ -102,7 +102,7 @@ scripts/odoo-local.sh reset          # demo database "acme" with CRM, Sales, Inv
 createdb -h /tmp -U odoo warehouse   # on a standard Ubuntu install: createdb warehouse (uses PGHOST and PGUSER from above)
 .venv/bin/python -m clearledger.demo         # simulate, load three times, dbt build (about 3 minutes)
 .venv/bin/python -m clearledger.cli trace revenue_by_customer northwind
-CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1 .venv/bin/python -m pytest -q   # this is your own demo stack
+CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1 .venv/bin/python -m pytest -q   # only on a stack you built for this
 .venv/bin/python -m clearledger.cli run      # one scheduled run: load, build, monitors
 CLEARLEDGER_DRILL_ODOO_STOP="scripts/odoo-local.sh stop" CLEARLEDGER_DRILL_ODOO_START="scripts/odoo-local.sh start" \
   .venv/bin/python -m clearledger.drills     # the five failure drills (demo stack only)
@@ -123,7 +123,7 @@ CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1 ANALYST_TESTS=1 ANALYST_TESTS_NEED_DB=1 .ve
 
 Without the `simulate` step the database-backed analyst tests fail with `database "adsdemo" does not exist`.
 
-Tests refuse to start when a database or role setting resolves to one of the stack's usual names (`warehouse`, `acme`, `adsdemo`, `vtgolden` and the two reader roles), because a test run by hand would otherwise fall back to them; the check is in `conftest.py` and `clearledger/real_names.py`. `./scripts/ci-local.sh` sets every one to a `_ci` name, and `CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1` lets the tests run on a stack you built only for this, as in the commands above.
+Tests refuse to start when a database, role, Voight prefix, Odoo folder or episode port setting resolves to one of the stack's usual names (`warehouse`, `acme`, `adsdemo`, `vtgolden`, `vte_`, `.odoo`, port 8070 and the two reader roles), because a test run by hand would otherwise fall back to them; the check is in `conftest.py` and `clearledger/real_names.py`. `./scripts/ci-local.sh` sets every one to its own CI value, and `CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1` lets the tests run on a stack you built only for this, as in the commands above. pytest's `--noconftest` and `--confcutdir` options skip this check, so do not use them here.
 
 CI runs on your machine before each push: `./scripts/ci-local.sh` runs the same checks as
 [CI](.github/workflows/ci.yml), on its own copy of the stack: Odoo in `build/odoo-ci` on port 8169,

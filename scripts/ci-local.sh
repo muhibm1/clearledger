@@ -23,6 +23,7 @@ repo_folder="${0:A:h:h}"
 cd "$repo_folder"
 
 # The real stack's names: a database, role, port or the real Odoo folder.
+# The same list as REAL_NAMES in clearledger/real_names.py; tests/test_real_names.py fails when they differ.
 real_names=(acme warehouse adsdemo vtgolden vte_ clearledger_reader ads_reader 8069 8070 8072 .odoo)
 # Prints the first real name in a setting's value and succeeds, or fails when there is none.
 # A path inside this repository is read from the repository down, so a clone under a folder such
@@ -30,8 +31,14 @@ real_names=(acme warehouse adsdemo vtgolden vte_ clearledger_reader ads_reader 8
 # lowercased, and split on = : / ' " ? & @ and spaces, so key-value, quoted and URI forms of a DSN
 # are all read. A number loses its leading zeros, so port 08069 is 8069.
 real_word() {
-  local value="${1//$repo_folder\//}" word
-  value="$(printf '%b' "${value//\%/\\x}")"
+  local value="${1//$repo_folder\//}" word code decoded=""
+  # Only %XX pairs are decoded, once, as libpq does; a backslash stays a plain character.
+  while [[ "$value" =~ '%([0-9A-Fa-f][0-9A-Fa-f])' ]]; do
+    code="16#$match[1]"
+    decoded+="${value[1,MBEGIN-1]}${(#)code}"
+    value="${value[MEND+1,-1]}"
+  done
+  value="$decoded$value"
   for word in ${(s: :)${(L)value}//[=:\/\'\"?&@]/ }; do
     [[ "$word" == <-> ]] && word="$(( 10#$word ))"
     if (( ${real_names[(Ie)$word]} )); then
@@ -68,6 +75,8 @@ self_test() {
     "/Users/x/acme/clearledger/.ODOO" .odoo
     "CLEARLEDGER_READER" clearledger_reader
     "postgresql://odoo@/%77arehouse?host=/tmp" warehouse
+    'host=/tmp\c dbname=warehouse' warehouse
+    "postgresql://odoo@/%41CME?host=%2Ftmp" acme
     "08069" 8069
     "http://localhost:08069" 8069
   )
