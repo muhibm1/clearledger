@@ -6,6 +6,7 @@ Postgres is reachable (set REMIT_TEST_ADMIN_DSN to point at one).
 
 import datetime as dt
 import os
+import time
 import uuid
 
 import psycopg
@@ -47,7 +48,15 @@ def conn():
     c.commit()
     yield c
     c.close()
-    admin.execute(f"drop database {name} with (force)")
+    # An autovacuum worker inside the copy refuses a role that is not a superuser; it leaves in moments.
+    for attempt in range(40):
+        try:
+            admin.execute(f"drop database {name} with (force)")
+            break
+        except psycopg.errors.InsufficientPrivilege:
+            if attempt == 39:
+                raise
+            time.sleep(0.25)
     admin.close()
 
 
