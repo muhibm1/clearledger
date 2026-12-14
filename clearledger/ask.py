@@ -9,6 +9,7 @@ Served over MCP (`clearledger mcp`) and the command line (`clearledger tool <nam
 import datetime as dt
 import inspect
 import json
+import os
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -116,7 +117,7 @@ def list_deals(conn, customer_key: int) -> dict:
     return {"customer_key": customer_key, "won_deals": deals}
 
 
-READER = "clearledger_reader"
+READER = os.environ.get("CLEARLEDGER_READER_ROLE", "clearledger_reader")
 
 
 def grant_set_role_sql(role: str, server_version_num: int) -> str | None:

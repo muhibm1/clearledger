@@ -275,7 +275,8 @@ def _entry(item: dict, figure: dict[str, set], customer_level: set, primary: lis
     # The figure's records and the records they link to (a deal's invoices and their payments).
     linked = {k: set(figure[k]) for k in RECORD_KINDS}
     for p in primary:
-        linked["order"] |= set(p[3] or [])
+        if measure == "deals":   # an invoice's own order is not one of an invoice figure's records
+            linked["order"] |= set(p[3] or [])
         linked["deal"] |= set(p[4] or [])
         linked["invoice"] |= set(p[5] or [])
         linked["payment"] |= set(p[6] or [])

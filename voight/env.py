@@ -20,9 +20,10 @@ import psycopg
 from clearledger.odoo import Odoo
 
 ROOT = Path(__file__).resolve().parent.parent
-HOME = ROOT / ".odoo"
-GOLDEN = "vtgolden"
-PREFIX = "vte_"
+# Each name can be moved aside, as the local CI does, so a run never touches the defaults.
+HOME = Path(os.environ.get("ODOO_HOME", ROOT / ".odoo"))
+GOLDEN = os.environ.get("VOIGHT_GOLDEN_DB", "vtgolden")
+PREFIX = os.environ.get("VOIGHT_DB_PREFIX", "vte_")
 PORT = int(os.environ.get("VOIGHT_ODOO_PORT", "8070"))
 SOURCE_DB = os.environ.get("VOIGHT_SOURCE_DB", "acme")
 USER, PASSWORD = os.environ.get("ODOO_USER", "admin"), os.environ.get("ODOO_PASSWORD", "admin")
@@ -41,6 +42,19 @@ def _sql(statement: str, db: str = "postgres") -> None:
         conn.execute(statement)
 
 
+def _drop(db: str) -> None:
+    """Drops a database. An autovacuum worker runs as a superuser, so a role that is not one cannot end
+    it, and the drop is refused while one is inside the database; a pass on a copy lasts moments."""
+    for attempt in range(40):
+        try:
+            _sql(f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
+            return
+        except psycopg.errors.InsufficientPrivilege:
+            if attempt == 39:
+                raise
+            time.sleep(0.25)
+
+
 def _filestore(db: str) -> Path:
     """Where Odoo keeps a database's attachments on disk."""
     return HOME / "data" / "filestore" / db
@@ -52,9 +66,10 @@ def freeze(source: str = SOURCE_DB) -> None:
     Every other connection to the source is closed first: Postgres can only copy a
     database nobody is connected to. The main Odoo server reconnects on its own.
     """
-    _sql(f"DROP DATABASE IF EXISTS {GOLDEN} WITH (FORCE)")
+    _drop(GOLDEN)
+    # Client connections only: CREATE DATABASE waits out an autovacuum worker by itself.
     _sql(f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-         f"WHERE datname = '{source}' AND pid <> pg_backend_pid()")
+         f"WHERE datname = '{source}' AND pid <> pg_backend_pid() AND backend_type = 'client backend'")
     _sql(f"CREATE DATABASE {GOLDEN} TEMPLATE {source}")
     if _filestore(source).exists():
         shutil.rmtree(_filestore(GOLDEN), ignore_errors=True)
@@ -96,7 +111,7 @@ class Copy:
 
     def __init__(self, slot: int = 0) -> None:
         self.db = f"{PREFIX}slot{slot}"
-        _sql(f"DROP DATABASE IF EXISTS {self.db} WITH (FORCE)")
+        _drop(self.db)
         _sql(f"CREATE DATABASE {self.db} TEMPLATE {GOLDEN}")
         link = _filestore(self.db)
         if _filestore(GOLDEN).exists() and not link.exists():
@@ -109,7 +124,7 @@ class Copy:
 
     def drop(self) -> None:
         """Removes the copy and its attachment link."""
-        _sql(f"DROP DATABASE IF EXISTS {self.db} WITH (FORCE)")
+        _drop(self.db)
         link = _filestore(self.db)
         if link.is_symlink():
             link.unlink()

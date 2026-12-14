@@ -4,13 +4,15 @@
 #
 #   ./scripts/ci-local.sh
 #
-# Every check runs on the demo stack: Odoo 17 from source, the simulated year,
-# the warehouse and the ads demo. That needs Python 3.11, a Postgres server, and
-# your word that the run may drop and rebuild the acme, warehouse and adsdemo
-# databases on it (CLEARLEDGER_CI_RESET_DBS=1). Without them every check is
-# skipped and listed at the end; the weekly hosted run covers them.
-# Connection settings are the ones scripts/odoo-local.sh uses: PGHOST (default
-# the /tmp socket) and PGUSER (default odoo), and the variables in README "Run it".
+# Every check runs on its own copy of the demo stack, so your own stack is never
+# touched: Odoo 17 installed in build/odoo-ci and serving on port 8169 (episodes
+# on 8170), and the databases acme_ci (the source Voight freezes), warehouse_ci, adsdemo_ci, vtgolden_ci and
+# vte_ci_*, with the reader roles clearledger_reader_ci and ads_reader_ci. The
+# script refuses to start if any of those names is a real one or already exists,
+# and on exit, on a failure and on INT or TERM it stops its Odoo servers and drops
+# exactly what it created. It needs Python 3.11 and a Postgres server reached as
+# PGHOST (default the /tmp socket) and PGUSER (default odoo), a role that can
+# create databases and roles; without them every check is skipped and listed.
 #
 # On success it records the tree it checked in build/ci-local.passed, and the
 # pre-push hook (scripts/hooks/pre-push) lets that exact tree through without
@@ -27,10 +29,38 @@ tested_tree=""
 [[ -z "$(git status --porcelain)" ]] && tested_tree="$(git rev-parse 'HEAD^{tree}')"
 
 export PGHOST="${PGHOST:-/tmp}" PGUSER="${PGUSER:-odoo}"
-export ANALYST_ADS_DSN="${ANALYST_ADS_DSN:-host=$PGHOST dbname=adsdemo user=$PGUSER}"
-export REMIT_TEST_ADMIN_DSN="${REMIT_TEST_ADMIN_DSN:-host=$PGHOST dbname=postgres user=$PGUSER}"
+# The CI's own names. They are set here, not taken from your environment.
+export ODOO_HOME="$repo_folder/build/odoo-ci" ODOO_DB=acme_ci ODOO_HTTP_PORT=8169
+export ODOO_URL="http://localhost:8169" VOIGHT_ODOO_PORT=8170
+export VOIGHT_GOLDEN_DB=vtgolden_ci VOIGHT_DB_PREFIX=vte_ci_ VOIGHT_SOURCE_DB=acme_ci
+export CLEARLEDGER_PGDATABASE=warehouse_ci CLEARLEDGER_PGHOST="$PGHOST" CLEARLEDGER_PGUSER="$PGUSER"
+export CLEARLEDGER_DSN="host=$PGHOST dbname=warehouse_ci user=$PGUSER"
+export ANALYST_ADS_DSN="host=$PGHOST dbname=adsdemo_ci user=$PGUSER"
+export REMIT_TEST_ADMIN_DSN="host=$PGHOST dbname=postgres user=$PGUSER"
+export CLEARLEDGER_READER_ROLE=clearledger_reader_ci ANALYST_ADS_READER_ROLE=ads_reader_ci
 export CLEARLEDGER_DRILL_ODOO_STOP="scripts/odoo-local.sh stop"
 export CLEARLEDGER_DRILL_ODOO_START="scripts/odoo-local.sh start"
+ci_dbs=(acme_ci warehouse_ci adsdemo_ci vtgolden_ci)
+ci_roles=(clearledger_reader_ci ads_reader_ci)
+
+# Fail fast: every setting the ten checks read must be set here, and no part of it may be one of
+# the real names (a database, role, port or the real Odoo folder). The code falls back to those
+# names when a setting is missing, so a missing one would reach the real stack.
+settings=(PGHOST PGUSER ODOO_HOME ODOO_DB ODOO_HTTP_PORT ODOO_URL VOIGHT_ODOO_PORT VOIGHT_GOLDEN_DB
+  VOIGHT_DB_PREFIX VOIGHT_SOURCE_DB CLEARLEDGER_PGDATABASE CLEARLEDGER_PGHOST CLEARLEDGER_PGUSER
+  CLEARLEDGER_DSN ANALYST_ADS_DSN REMIT_TEST_ADMIN_DSN CLEARLEDGER_READER_ROLE ANALYST_ADS_READER_ROLE
+  CLEARLEDGER_DRILL_ODOO_STOP CLEARLEDGER_DRILL_ODOO_START)
+real_names=(acme warehouse adsdemo vtgolden vte_ clearledger_reader ads_reader 8069 8070 8072 .odoo)
+for setting in "${settings[@]}"; do
+  value="${(P)setting:-}"
+  [[ -n "$value" ]] || { echo "ci-local: $setting is not set; refusing to run."; exit 1; }
+  for word in ${(s: :)${value//[=:\/]/ }}; do
+    if (( ${real_names[(Ie)$word]} )); then
+      echo "ci-local: $setting resolves to the real name $word; refusing to run."
+      exit 1
+    fi
+  done
+done
 
 checks=(
   "Odoo 17 install and the demo company"
@@ -44,71 +74,108 @@ checks=(
   "Dataset build, with leakage checks"
   "Remit against this Odoo"
 )
+port_free() { curl -s -m 2 -o /dev/null "http://localhost:$1/" || [[ $? == 7 ]]; }
+sql() { psql -X -q -At -d postgres -c "$1"; }
+
 skip_reason=""
 if ! command -v python3.11 > /dev/null; then
   skip_reason="needs Python 3.11"
-elif ! command -v pg_isready > /dev/null || ! pg_isready -q; then
-  skip_reason="needs a Postgres server at PGHOST"
-elif [[ "${CLEARLEDGER_CI_RESET_DBS:-}" != 1 ]]; then
-  skip_reason="needs CLEARLEDGER_CI_RESET_DBS=1, it rebuilds the acme, warehouse and adsdemo databases"
+elif ! command -v pg_isready > /dev/null || ! command -v psql > /dev/null || ! pg_isready -q; then
+  skip_reason="needs a Postgres server at PGHOST and its psql tool"
 fi
-
 if [[ -n "$skip_reason" ]]; then
   for c in "${checks[@]}"; do echo "SKIPPED ($skip_reason): $c"; done
-else
-  [[ -d .venv ]] || python3.11 -m venv .venv
-  .venv/bin/pip install -q -r requirements.txt
-
-  echo "${checks[1]}"
-  [[ -x .odoo/venv/bin/odoo ]] || scripts/odoo-local.sh install
-  scripts/odoo-local.sh reset
-
-  echo "${checks[2]}"
-  dropdb --if-exists warehouse
-  createdb warehouse
-  .venv/bin/python -m clearledger.demo
-
-  echo "${checks[3]}"
-  .venv/bin/python -m voight freeze
-  .venv/bin/python -m voight build
-  VOIGHT_LIVE=1 .venv/bin/python -m pytest -q voight
-
-  echo "${checks[4]}"
-  .venv/bin/python -m pytest -q
-
-  echo "${checks[5]}"
-  [[ -d .venv-analyst ]] || python3.11 -m venv .venv-analyst
-  .venv-analyst/bin/pip install -q -r requirements.txt -r analyst/requirements.txt
-  .venv-analyst/bin/python -m analyst.ads.simulate --admin-dsn "host=$PGHOST dbname=postgres user=$PGUSER"
-  ANALYST_TESTS=1 ANALYST_TESTS_NEED_DB=1 .venv-analyst/bin/python -m pytest -q analyst
-
-  echo "${checks[6]}"
-  CLEARLEDGER_ANALYST_PYTHON=.venv-analyst/bin/python .venv/bin/python -m engagement walkthrough --json build/walkthrough.json
-
-  echo "${checks[7]}"
-  .venv/bin/python -m clearledger.cli monitor
-
-  echo "${checks[8]}"
-  .venv/bin/python -m clearledger.drills
-
-  echo "${checks[9]}"
-  .venv/bin/python eval/build.py > /dev/null
-  .venv/bin/python eval/run.py ask --split test --provider stub
-
-  echo "${checks[10]}"
-  .venv/bin/python -m remit run --mode shadow
-  .venv/bin/python -m remit.simulate --out build/simulation-ci.json
-  REMIT_LIVE=1 .venv/bin/python -m pytest -q remit/tests/test_live_odoo.py
-
-  # The dataset build and the drills rewrite committed files (README "Run it").
-  # shortcut: restores only eval and drills, extend the list if another check starts writing tracked files.
-  [[ -n "$tested_tree" ]] && git checkout -- eval drills
+  echo "Local CI passed."
+  echo "Skipped here ($skip_reason), covered by the weekly hosted run:"
+  printf '  %s\n' "${checks[@]}"
+  exit 0
 fi
+
+# Refuse to start rather than touch anything that is not this run's own.
+existing="$(sql "select string_agg(datname, ' ') from pg_database where datname in ('${(j:',':)ci_dbs}') or datname like 'vte\_ci\_%'")"
+existing+="$(sql "select string_agg(rolname, ' ') from pg_roles where rolname in ('${(j:',':)ci_roles}')")"
+if [[ -n "$existing" ]]; then
+  echo "ci-local: these already exist, so they are not this run's to drop: $existing"
+  echo "If an earlier run was killed, drop them by hand, then run again."
+  exit 1
+fi
+for port in "$ODOO_HTTP_PORT" "$VOIGHT_ODOO_PORT"; do
+  port_free "$port" || { echo "ci-local: port $port is in use; refusing to run."; exit 1; }
+done
+
+cleaned=false
+cleanup() {
+  $cleaned && return
+  cleaned=true
+  scripts/odoo-local.sh stop || true
+  if [[ -f "$ODOO_HOME/voight-server.pid" ]]; then
+    kill "$(cat "$ODOO_HOME/voight-server.pid")" 2> /dev/null || true
+    rm -f "$ODOO_HOME/voight-server.pid"
+  fi
+  local db role
+  for db in "${ci_dbs[@]}" $(sql "select datname from pg_database where datname like 'vte\_ci\_%'"); do
+    # An autovacuum worker inside the database refuses a role that is not a superuser; it leaves in moments.
+    local tries=0
+    until dropdb --if-exists --force "$db" 2> /dev/null; do
+      (( ++tries < 40 )) || { echo "Could not drop database $db"; break; }
+      sleep 0.25
+    done
+  done
+  for role in "${ci_roles[@]}"; do
+    sql "drop role if exists $role" || echo "Could not drop role $role"
+  done
+}
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+[[ -d .venv ]] || python3.11 -m venv .venv
+.venv/bin/pip install -q -r requirements.txt
+
+echo "${checks[1]}"
+[[ -x "$ODOO_HOME/venv/bin/odoo" ]] || scripts/odoo-local.sh install
+scripts/odoo-local.sh reset
+
+echo "${checks[2]}"
+createdb warehouse_ci
+.venv/bin/python -m clearledger.demo
+
+echo "${checks[3]}"
+.venv/bin/python -m voight freeze
+.venv/bin/python -m voight build
+VOIGHT_LIVE=1 .venv/bin/python -m pytest -q voight
+
+echo "${checks[4]}"
+.venv/bin/python -m pytest -q
+
+echo "${checks[5]}"
+[[ -d .venv-analyst ]] || python3.11 -m venv .venv-analyst
+.venv-analyst/bin/pip install -q -r requirements.txt -r analyst/requirements.txt
+.venv-analyst/bin/python -m analyst.ads.simulate --admin-dsn "host=$PGHOST dbname=postgres user=$PGUSER"
+ANALYST_TESTS=1 ANALYST_TESTS_NEED_DB=1 .venv-analyst/bin/python -m pytest -q analyst
+
+echo "${checks[6]}"
+CLEARLEDGER_ANALYST_PYTHON=.venv-analyst/bin/python .venv/bin/python -m engagement walkthrough --json build/walkthrough.json
+
+echo "${checks[7]}"
+.venv/bin/python -m clearledger.cli monitor
+
+echo "${checks[8]}"
+.venv/bin/python -m clearledger.drills
+
+echo "${checks[9]}"
+.venv/bin/python eval/build.py > /dev/null
+.venv/bin/python eval/run.py ask --split test --provider stub
+
+echo "${checks[10]}"
+.venv/bin/python -m remit run --mode shadow
+.venv/bin/python -m remit.simulate --out build/simulation-ci.json
+REMIT_LIVE=1 .venv/bin/python -m pytest -q remit/tests/test_live_odoo.py
+
+# The dataset build and the drills rewrite committed files (README "Run it").
+# shortcut: restores only eval and drills, extend the list if another check starts writing tracked files.
+[[ -n "$tested_tree" ]] && git checkout -- eval drills
 
 # Only a clean tree is recorded.
 [[ -n "$tested_tree" ]] && echo "$tested_tree" > build/ci-local.passed
 echo "Local CI passed."
-if [[ -n "$skip_reason" ]]; then
-  echo "Skipped here ($skip_reason), covered by the weekly hosted run:"
-  printf '  %s\n' "${checks[@]}"
-fi

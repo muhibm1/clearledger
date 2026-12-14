@@ -23,15 +23,17 @@ import argparse
 import datetime as dt
 import hashlib
 import math
+import os
 import random
 from pathlib import Path
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 
 DAYS = 60
 LAST_DAY = dt.date(2026, 10, 26)
 FIRST_DAY = LAST_DAY - dt.timedelta(days=DAYS - 1)
-READER = "ads_reader"
+READER = os.environ.get("ANALYST_ADS_READER_ROLE", "ads_reader")
 
 COUNTRIES = {"US": ("USD", 1.0), "GB": ("GBP", 0.79), "DE": ("EUR", 0.92), "JP": ("JPY", 151.0)}
 CAMPAIGNS = [
@@ -177,4 +179,8 @@ def build(admin_dsn: str, db: str = "adsdemo", seed: int = 2026) -> dict:
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--admin-dsn", default="host=/tmp dbname=postgres user=odoo")
-    print(build(p.parse_args().admin_dsn))
+    # The database the analyst reads, from ANALYST_ADS_DSN when it names one (default adsdemo).
+    ads_db = conninfo_to_dict(os.environ.get("ANALYST_ADS_DSN", "")).get("dbname", "adsdemo")
+    p.add_argument("--db", default=ads_db)
+    a = p.parse_args()
+    print(build(a.admin_dsn, a.db))
