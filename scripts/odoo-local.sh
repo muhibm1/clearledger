@@ -2,9 +2,12 @@
 # Runs Odoo 17 Community from source against Postgres, with demo data and the
 # CRM, Sales and Invoicing apps. Usage:
 #   scripts/odoo-local.sh install   # download Odoo 17 and its Python packages into ./.odoo
-#   scripts/odoo-local.sh reset     # drop and recreate the "acme" database, then start the server
+#   scripts/odoo-local.sh reset     # drop and recreate the "acme" database (or ODOO_DB), then start the server
 #   scripts/odoo-local.sh stop      # stop the server (the drills use this to simulate an outage)
 #   scripts/odoo-local.sh start     # start it again
+# ODOO_DB names the database (default acme), ODOO_HTTP_PORT the port (default 8069)
+# and ODOO_HOME the folder Odoo is installed in (default ./.odoo); the local CI uses
+# its own values so it never touches yours.
 # Needs Python 3.11 and a Postgres 16 server, reached as a role that can create
 # databases. Defaults: a socket in /tmp and the role odoo. The standard
 # Postgres variables (PGHOST, PGUSER, a password variable) point it elsewhere;
@@ -12,15 +15,17 @@
 # written to the config file.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HOME_DIR="$ROOT/.odoo"
+HOME_DIR="${ODOO_HOME:-$ROOT/.odoo}"
+DB="${ODOO_DB:-acme}"
+PORT="${ODOO_HTTP_PORT:-8069}"
 export PGHOST="${PGHOST:-/tmp}" PGUSER="${PGUSER:-odoo}"
 
 start() {
-  nohup "$HOME_DIR/venv/bin/odoo" -c "$HOME_DIR/odoo.conf" -d acme --db-filter=acme \
-    > "$HOME_DIR/server.log" 2>&1 &
+  nohup "$HOME_DIR/venv/bin/odoo" -c "$HOME_DIR/odoo.conf" -d "$DB" --db-filter="$DB" \
+    --http-port "$PORT" > "$HOME_DIR/server.log" 2>&1 &
   echo $! > "$HOME_DIR/server.pid"
   for _ in $(seq 60); do
-    curl -fs -m 2 -o /dev/null http://localhost:8069/web/login && return 0
+    curl -fs -m 2 -o /dev/null http://localhost:$PORT/web/login && return 0
     sleep 1
   done
   echo "Odoo did not start; see $HOME_DIR/server.log" >&2
@@ -52,14 +57,14 @@ db_host = $PGHOST
 db_user = $PGUSER
 admin_passwd = local-only
 addons_path = $HOME_DIR/src/odoo/addons
-http_port = 8069
+http_port = $PORT
 data_dir = $HOME_DIR/data
 CONF
     ;;
   reset)
     stop
-    dropdb --force --if-exists acme
-    "$HOME_DIR/venv/bin/odoo" -c "$HOME_DIR/odoo.conf" -d acme \
+    dropdb --force --if-exists "$DB"
+    "$HOME_DIR/venv/bin/odoo" -c "$HOME_DIR/odoo.conf" -d "$DB" \
       -i crm,sale_management,sale_crm,account --stop-after-init > "$HOME_DIR/init.log" 2>&1
     start
     ;;

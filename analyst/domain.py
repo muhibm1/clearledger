@@ -56,7 +56,7 @@ def load(name_or_path: str) -> Domain:
         dsn=os.environ.get(d["dsn_env"], d["dsn_default"]),
         executor=d["executor"], schemas=list(d["schemas"]), as_of=d.get("as_of"),
         tables=d.get("tables") or {}, terms=d.get("terms") or {}, examples=d.get("examples") or [],
-        privacy=d.get("privacy"), reader_role=d.get("reader_role"), citations=d.get("citations"),
+        privacy=d.get("privacy"), reader_role=os.environ.get(d.get("reader_role_env", ""), d.get("reader_role")), citations=d.get("citations"),
         not_loaded=d.get("not_loaded") or [], identifiers=d.get("identifiers") or {},
         issues=d.get("issues"), rules=d.get("rules") or [], review_model=d.get("review_model"),
         investigate=bool(d.get("investigate")), entities=d.get("entities") or [],

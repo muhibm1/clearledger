@@ -13,6 +13,7 @@ dsn_default: host=/tmp dbname=adsdemo user=odoo
 # only the reporting schema. User-level events are in another schema it cannot see.
 executor: readonly
 reader_role: ads_reader
+reader_role_env: ANALYST_ADS_READER_ROLE
 schemas: [reporting]
 as_of: "2026-10-26"
 privacy:

@@ -20,9 +20,10 @@ import psycopg
 from clearledger.odoo import Odoo
 
 ROOT = Path(__file__).resolve().parent.parent
-HOME = ROOT / ".odoo"
-GOLDEN = "vtgolden"
-PREFIX = "vte_"
+# Each name can be moved aside, as the local CI does, so a run never touches the defaults.
+HOME = Path(os.environ.get("ODOO_HOME", ROOT / ".odoo"))
+GOLDEN = os.environ.get("VOIGHT_GOLDEN_DB", "vtgolden")
+PREFIX = os.environ.get("VOIGHT_DB_PREFIX", "vte_")
 PORT = int(os.environ.get("VOIGHT_ODOO_PORT", "8070"))
 SOURCE_DB = os.environ.get("VOIGHT_SOURCE_DB", "acme")
 USER, PASSWORD = os.environ.get("ODOO_USER", "admin"), os.environ.get("ODOO_PASSWORD", "admin")
