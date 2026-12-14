@@ -25,12 +25,15 @@ cd "$repo_folder"
 # The real stack's names: a database, role, port or the real Odoo folder.
 real_names=(acme warehouse adsdemo vtgolden vte_ clearledger_reader ads_reader 8069 8070 8072 .odoo)
 # Prints the first real name in a setting's value and succeeds, or fails when there is none.
-# Words are split on = : / ' " ? & @ and spaces, so key-value, quoted and URI forms of a DSN are
-# all read. A path inside this repository is read from the repository down, so a clone under a
-# folder such as /Users/x/acme/ is not refused for that folder's name.
+# A path inside this repository is read from the repository down, so a clone under a folder such
+# as /Users/x/acme/ is not refused for that folder's name. The rest is percent-decoded (URI form),
+# lowercased, and split on = : / ' " ? & @ and spaces, so key-value, quoted and URI forms of a DSN
+# are all read. A number loses its leading zeros, so port 08069 is 8069.
 real_word() {
   local value="${1//$repo_folder\//}" word
-  for word in ${(s: :)value//[=:\/\'\"?&@]/ }; do
+  value="$(printf '%b' "${value//\%/\\x}")"
+  for word in ${(s: :)${(L)value}//[=:\/\'\"?&@]/ }; do
+    [[ "$word" == <-> ]] && word="$(( 10#$word ))"
     if (( ${real_names[(Ie)$word]} )); then
       echo "$word"
       return 0
@@ -51,6 +54,8 @@ self_test() {
     "/Users/x/acme/clearledger/build/odoo-ci" ""
     "http://localhost:8169" ""
     "vte_ci_" ""
+    "postgresql://odoo@/%77arehouse_ci?host=/tmp" ""
+    "08169" ""
     "host=/tmp dbname=warehouse user=odoo" warehouse
     "dbname='warehouse'" warehouse
     'dbname="acme" user=odoo' acme
@@ -60,6 +65,11 @@ self_test() {
     "/Users/x/acme/clearledger/.odoo" .odoo
     "/Users/x/acme/elsewhere/odoo" acme
     "http://localhost:8069" 8069
+    "/Users/x/acme/clearledger/.ODOO" .odoo
+    "CLEARLEDGER_READER" clearledger_reader
+    "postgresql://odoo@/%77arehouse?host=/tmp" warehouse
+    "08069" 8069
+    "http://localhost:08069" 8069
   )
   for value want in "${cases[@]}"; do
     got="$(real_word "$value")" || got=""

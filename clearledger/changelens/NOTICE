@@ -8,5 +8,11 @@ repository is under the MIT licence at its root.
 Only what this project runs was copied: the `sync` and `preflight` commands and
 the modules they import. Changes from the original:
 - cli.py keeps only those two commands.
-- config.py drops the settings for model review, which this project does not use.
+- config.py drops the settings for model review and `postflight_runs`, which this
+  project does not use.
+- Printed hints name the command as `python -m clearledger.changelens sync`
+  (cli.py, verdict.py, retrieval.py), and the markdown verdict no longer points
+  to `changelens history`, a command not copied here (verdict.py).
+- The markdown verdict separates evidence ids with a colon instead of a dash
+  (verdict.py).
 - __main__.py is new, so the guard runs as `python -m clearledger.changelens`.

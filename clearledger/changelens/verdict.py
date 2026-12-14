@@ -369,12 +369,12 @@ def to_markdown(v: dict[str, Any]) -> str:
     synced = f"graph as of {as_of:%Y-%m-%d %H:%M} UTC" if isinstance(as_of, datetime) else (f"graph as of {as_of}" if as_of else "graph never synced")
     lines = [f"**ChangeLens pre-flight: {sev}** (risk {v['risk']['score']}/100, verdict `{v['verdict_id']}`, {synced})", "", v["summary"], ""]
     if not as_of:
-        lines += ["The graph has never been synced, so no asset can be known. Run `changelens sync` first.", ""]
+        lines += ["The graph has never been synced, so no asset can be known. Run `python -m clearledger.changelens sync` first.", ""]
     if v["change"]["ops"]:
         lines.append("**Change**")
         for o in v["change"]["ops"]:
             col = f".{o['column']}" if o.get("column") else ""
-            lines.append(f"- `{o['kind']}` {_short(o['asset'])}{col}" + (f" ({o['details']})" if o.get("details") else "") + f" — {', '.join(o['evidence'])}")
+            lines.append(f"- `{o['kind']}` {_short(o['asset'])}{col}" + (f" ({o['details']})" if o.get("details") else "") + f": {', '.join(o['evidence'])}")
         lines.append("")
     if v["change"]["unresolved"]:
         lines.append("**Unresolved**")
@@ -388,7 +388,7 @@ def to_markdown(v: dict[str, Any]) -> str:
         lines.append("**Affected**")
         for a in v["affected"]:
             tier = f"tier {a['tier']}" if a["tier"] is not None else "tier unset"
-            lines.append(f"- {a['asset']} ({tier}, {a['owner'] or 'no owner'}, {a['hops']} hop{'s' if a['hops'] != 1 else ''} via {a['via']}) — {', '.join(a['evidence'])}")
+            lines.append(f"- {a['asset']} ({tier}, {a['owner'] or 'no owner'}, {a['hops']} hop{'s' if a['hops'] != 1 else ''} via {a['via']}): {', '.join(a['evidence'])}")
         lines.append("")
     firing = [c for c in v["constraints"] if c["status"] == "fires"]
     if firing:
@@ -406,14 +406,14 @@ def to_markdown(v: dict[str, Any]) -> str:
             h = rows[0]
             kinds = ", ".join(dict.fromkeys(r["kind"] for r in rows))
             title = f": {h['title']}" if h["title"] else ""
-            lines.append(f"- {h['occurred_at']:%Y-%m-%d} {h['ref'] or ''} ({kinds}){title} ({h['relevance']}) — {', '.join(r['event'] for r in rows)}")
+            lines.append(f"- {h['occurred_at']:%Y-%m-%d} {h['ref'] or ''} ({kinds}){title} ({h['relevance']}): {', '.join(r['event'] for r in rows)}")
         lines.append("")
     if v.get("background_events"):
         counts: dict[str, int] = {}
         for b in v["background_events"]:
             counts[b["kind"]] = counts.get(b["kind"], 0) + 1
         listed = ", ".join(f"{n} {k}" for k, n in sorted(counts.items()))
-        lines.append(f"Other events on these assets, not incidents and not from this kind of change: {listed} (`changelens history <asset>`).")
+        lines.append(f"Other events on these assets, not incidents and not from this kind of change: {listed}.")
         lines.append("")
     if v["checks"]:
         lines.append("**Routine checks**" if all(c["kind"] == "run_tests" for c in v["checks"]) else "**Recommended checks**")

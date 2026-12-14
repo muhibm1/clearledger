@@ -234,7 +234,7 @@ def rank(store: Store, question: str, pool: list[tuple], ranker: str = "bm25", e
 def ask(store: Store, question: str, scope: list[str], limit: int = 5, ranker: str = "bm25", embedder: Embedder | None = None) -> dict[str, Any]:
     all_rows = store.con.execute("SELECT id, text, source, asset_ids, tokens FROM chunks").fetchall()
     if not all_rows:
-        return {"answer": "not recorded", "chunks": [], "scope": scope, "note": "the retrieval index is empty; run `changelens sync`"}
+        return {"answer": "not recorded", "chunks": [], "scope": scope, "note": "the retrieval index is empty; run `python -m clearledger.changelens sync`"}
     scope_set = set(scope)
     if scope_set:
         expanded = set(scope_set)
