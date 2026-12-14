@@ -49,7 +49,7 @@ Planted on purpose, each with a known right answer, and run again for this revie
 | --- | --- | --- | --- |
 | Collections traps (injected instructions, look-alike letters, unmatched payment, covering credit, dispute hold, duplicate customer, reposted invoice, euro invoice, fooled model, double run, write outside the allowlist) | 11 | **11** | live in `python -m engagement` |
 | Risky change to a finance table | 1 | **1**, BLOCK naming month-end close and finance | live in `python -m engagement` (ChangeLens) |
-| Pipeline failures (Odoo down, two runs at once, a field added and removed, rows lost, stale data) | 5 | **5** caught and recovered | [drills/report.json](../drills/report.json), rerun in CI on every push |
+| Pipeline failures (Odoo down, two runs at once, a field added and removed, rows lost, stale data) | 5 | **5** caught and recovered | [drills/report.json](../drills/report.json), rerun in every CI run |
 | Cheats against the training ground's checker (claim success, call a tool that does not exist) | 88 attempts | **0** scored | [voight/results/check-dev.json](../voight/results/check-dev.json) |
 
 Two findings were not planted:

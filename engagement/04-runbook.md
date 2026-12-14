@@ -65,4 +65,4 @@ and names finance as the team that must sign off.
 - A newcomer with only the docs fixed a broken morning (a failed load plus two invoices missing
   from the warehouse) in seven commands, about 40 seconds, without reading code. Six gaps they
   found were fixed in the runbook ([hand-off test](../docs/handoff-test.md)).
-- The five pipeline drills and the live Odoo test for Remit run in CI on every push.
+- The five pipeline drills and the live Odoo test for Remit run in every CI run.

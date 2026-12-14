@@ -78,7 +78,7 @@ These figures, and the counts in the results below, are from the October 2026 bu
 | Analyst agent | A question-to-SQL agent that works on this warehouse and a second, ads dataset: 102 of 103 held-out questions right with Sonnet, and all 18 requests that would expose small groups refused by the tool ([analyst/](analyst/README.md)) |
 | Rebuilt from nothing | A fresh Odoo, a fresh warehouse, the same seed: all 184 answers came out identical |
 | Hand-off test | A fresh agent given only the docs fixed a broken morning (a failed run plus two invoices lost from the warehouse) in seven commands; its six complaints about the runbook were fixed ([write-up](docs/handoff-test.md)) |
-| CI | Every push builds Odoo from source, simulates the year, loads it, runs every check, test and drill, and rebuilds the dataset; green on the first run, about 8 minutes |
+| CI | Each run builds Odoo from source, simulates the year, loads it, runs every check, test and drill, and rebuilds the dataset; green on the first run, about 8 minutes |
 
 ## Run it
 
@@ -123,13 +123,20 @@ ANALYST_TESTS=1 ANALYST_TESTS_NEED_DB=1 .venv-analyst/bin/python -m pytest -q an
 
 Without the `simulate` step the database-backed analyst tests fail with `database "adsdemo" does not exist`.
 
+CI runs on your machine before each push: `./scripts/ci-local.sh` runs the same checks as
+[CI](.github/workflows/ci.yml). Because it drops and rebuilds the `acme`, `warehouse` and `adsdemo`
+databases, it runs them only with `CLEARLEDGER_CI_RESET_DBS=1`, Python 3.11 and a Postgres server;
+otherwise it lists each check as skipped. Turn on the pre-push hook once per clone with
+`git config core.hooksPath scripts/hooks`. GitHub runs every check once a week, on Monday, as a
+second opinion on a clean machine.
+
 Day-to-day operation, failures and hand-off notes are in the [runbook](docs/runbook.md).
 
 ## Scope
 
 This shows the data side of an ERP engagement end to end: extraction, trust, traceability, reliability, and an analyst a finance team can question in plain English, with a runbook for the team that takes it over.
 
-What it has and has not been run on: every company here is simulated, but each one lives in a real Odoo 17 and was built through Odoo's own logic, and the platform reaches it only through Odoo's API, the way it would at a client. The demo company is rebuilt from nothing on every push. Thirteen more companies (B to N) were built by separate authors to test the platform on books it had not seen. It has not run on a real client's books, and no result here claims that.
+What it has and has not been run on: every company here is simulated, but each one lives in a real Odoo 17 and was built through Odoo's own logic, and the platform reaches it only through Odoo's API, the way it would at a client. The demo company is rebuilt from nothing on every CI run. Thirteen more companies (B to N) were built by separate authors to test the platform on books it had not seen. It has not run on a real client's books, and no result here claims that.
 
 Next would be a second source system (a CRM or accounting export next to Odoo) and a first run on real books under a read-only login.
 

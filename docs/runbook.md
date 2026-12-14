@@ -228,7 +228,7 @@ custom field added then deleted, rows lost from the warehouse, three hours
 with no load) and checks each one is caught and recovered from. The result is
 in `drills/report.json`. Run them on the demo stack only, never against a
 client's Odoo: the schema drill creates and deletes a field there. CI runs
-them on every push.
+them on every run.
 
 ## Known limits
 
