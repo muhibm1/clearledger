@@ -12,3 +12,4 @@ eval/runs/*-stub-*.json
 .venv-analyst/
 .venv-train/
 runs/
+build/

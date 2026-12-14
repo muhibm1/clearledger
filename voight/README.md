@@ -209,7 +209,7 @@ python -m voight range --split dev --model sonnet      # the attack range; --no-
 VOIGHT_LIVE=1 python -m pytest -q voight
 ```
 
-`baseline` uses the analyst's command-line model route, so it is signed in through the model's own command line and calls no API key. CI runs `freeze`, `build` and the tests on every push, right after `clearledger.demo` builds the company, with no model.
+`baseline` uses the analyst's command-line model route, so it is signed in through the model's own command line and calls no API key. CI runs `freeze`, `build` and the tests on every run, right after `clearledger.demo` builds the company, with no model.
 
 ## What comes next
 

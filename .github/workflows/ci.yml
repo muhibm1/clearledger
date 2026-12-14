@@ -1,4 +1,7 @@
-# The whole platform end to end on every push: a fresh Odoo with a simulated
+# A second opinion on a clean machine, once a week (Monday) or on demand. The CI
+# for every push runs on the developer's machine: scripts/ci-local.sh, from the
+# pre-push hook in scripts/hooks. This run checks main as a whole.
+# The whole platform end to end: a fresh Odoo with a simulated
 # year of business, the load, every dbt model and check, the unit and warehouse
 # tests, the analyst agent's tests, the four-step walkthrough, the five failure drills, the dataset build
 # with its leakage checks, and Remit applying an approved reminder to Odoo once.
@@ -6,9 +9,9 @@
 name: ci
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
