@@ -2,7 +2,7 @@
 psycopg[binary]==3.2.3   # LGPL-3.0
 dbt-core==1.8.8          # Apache-2.0
 dbt-postgres==1.8.2      # Apache-2.0
-pytest==8.3.3            # MIT
+pytest==9.2.0            # MIT
 mcp==2.3.0               # MIT, serves the agent tools
 # The change guard in clearledger/changelens (Apache-2.0, see its NOTICE) needs these.
 # sqlglot and PyYAML match analyst/requirements.txt, which installs on top of this file.
