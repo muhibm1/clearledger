@@ -123,9 +123,15 @@ CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1 ANALYST_TESTS=1 ANALYST_TESTS_NEED_DB=1 .ve
 
 Without the `simulate` step the database-backed analyst tests fail with `database "adsdemo" does not exist`.
 
-Tests refuse to start when a database, role, Voight prefix, Odoo folder or episode port setting resolves to one of the stack's usual names (`warehouse`, `acme`, `adsdemo`, `vtgolden`, `vte_`, `.odoo`, port 8070 and the two reader roles), because a test run by hand would otherwise fall back to them; the check is in `conftest.py` and `clearledger/real_names.py`. `./scripts/ci-local.sh` sets every one to its own CI value, and `CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1` lets the tests run on a stack you built only for this, as in the commands above. pytest's `--noconftest` and `--confcutdir` options skip this check, so do not use them here.
+Tests refuse to start when a database, role, Voight prefix, Odoo folder or episode port setting resolves to one of the stack's usual names (`warehouse`, `acme`, `adsdemo`, `vtgolden`, `vte_`, `.odoo`, port 8070 and the two reader roles), because a test run by hand would otherwise fall back to them; the check is in `conftest.py` and `clearledger/real_names.py`. `./scripts/ci-tests.sh` sets every one to its own CI value, and `CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1` lets the tests run on a stack you built only for this, as in the commands above. pytest's `--noconftest` and `--confcutdir` options skip this check, so do not use them here.
 
-CI runs on your machine before each push: `./scripts/ci-local.sh` runs the same checks as
+Every pull request runs the shared pipeline in `.pipeline/`: leaked secrets, package holes, code mistakes
+and workflow safety, then the tests that need no Odoo
+(`scripts/ci-tests.sh` and `scripts/ci-analyst-tests.sh`). `./scripts/ci-local.sh` runs
+the same on your machine, and the pre-push hook does it for you once you turn it on with
+`git config core.hooksPath .pipeline/hooks`.
+
+`./scripts/end-to-end.sh` runs everything else too, the same as the weekly
 [CI](.github/workflows/ci.yml), on its own copy of the stack: Odoo in `build/odoo-ci` on port 8169,
 and the databases `acme_ci`, `warehouse_ci`, `adsdemo_ci`, `vtgolden_ci` and `vte_ci_*`, which it
 creates and drops. It never touches `acme`, `warehouse` or `adsdemo`: it refuses to start if any setting the checks
@@ -135,9 +141,8 @@ into `build/odoo-ci` (about 1.3 GB, a few minutes), and later runs reuse it. It 
 and a Postgres server; without them it lists each check as skipped. It sets those names through settings the code reads, and each setting defaults to the
 usual name, so the commands above are unchanged (`ODOO_DB`, `ODOO_HOME`, `ODOO_HTTP_PORT`, `CLEARLEDGER_DSN`, `CLEARLEDGER_PGDATABASE`,
 `ANALYST_ADS_DSN`, `VOIGHT_SOURCE_DB`, `VOIGHT_GOLDEN_DB`, `VOIGHT_DB_PREFIX`, `VOIGHT_ODOO_PORT`,
-`CLEARLEDGER_READER_ROLE`, `ANALYST_ADS_READER_ROLE`). Turn on the pre-push hook once per clone with
-`git config core.hooksPath scripts/hooks`. GitHub runs every check once a week, on Monday, as a
-second opinion on a clean machine.
+`CLEARLEDGER_READER_ROLE`, `ANALYST_ADS_READER_ROLE`). GitHub runs all of it once a week, on Monday,
+on a clean machine.
 
 Day-to-day operation, failures and hand-off notes are in the [runbook](docs/runbook.md).
 

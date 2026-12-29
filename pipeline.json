@@ -1,0 +1,165 @@
+{
+  "about": "How the pipeline checks this project. Its README explains every setting.",
+  "level": "showcase",
+  "public": true,
+  "main": "main",
+  "author": "90530587+muhibm1@users.noreply.github.com",
+  "commands": {
+    "install": "[ -d .venv ] || $(command -v python3.11 || echo python3) -m venv .venv; .venv/bin/python -m pip install --quiet -r requirements.txt",
+    "test": "scripts/ci-tests.sh"
+  },
+  "ownChecks": [
+    {
+      "name": "The analyst's tests",
+      "run": "scripts/ci-analyst-tests.sh"
+    }
+  ],
+  "exceptions": [
+    {
+      "id": "no-command-lint",
+      "rule": "lint",
+      "why": "The pipeline already looks for mistakes and holes in the Python. A linter of its own is a new package, to decide later.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S602",
+      "where": "clearledger/drills.py",
+      "why": "Runs the command that the person who starts the drill sets for stopping and starting their own Odoo.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "leaked-secret",
+      "rule": "generic-api-key",
+      "where": "voight/results/*",
+      "why": "Names of recorded test cases that happen to look random. They open nothing.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "analyst/ads/simulate.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "analyst/graph.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "analyst/ledger.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "analyst/onboard.py",
+      "why": "Column names come from the warehouse's own catalog and the rest is fixed in this repository. Every value is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "analyst/review.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "clearledger/load.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "clearledger/monitor.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "clearledger/trace.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "clearledger/changelens/store.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "crm/server.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "remit/__main__.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "remit/run.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "voight/check.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "voight/env.py",
+      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "analyst/sql.py",
+      "why": "Runs a question's own query on purpose, after it is parsed as one read only select, as a role that can only read, with a row limit.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "clearledger/ask.py",
+      "why": "Runs a question's own query on purpose: one select, checked for schemas and functions, in a read only transaction as a role that can only read.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "engagement/analyst_step.py",
+      "why": "Writes the query a scripted model answers with. The customer key comes from the demo warehouse itself.",
+      "until": "2027-12-20"
+    },
+    {
+      "id": "risky-python",
+      "rule": "S608",
+      "where": "analyst/eval/*_questions.py",
+      "why": "Test questions with their expected queries, built from fixed pieces in the same file.",
+      "until": "2027-12-20"
+    }
+  ]
+}

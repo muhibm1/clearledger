@@ -12,8 +12,8 @@ import unicodedata
 
 # Look-alike characters an attacker might use to slip past the patterns.
 _CONFUSABLES = str.maketrans({"а": "a", "е": "e", "о": "o", "р": "p",
-                              "с": "c", "х": "x", "і": "i", "​": "",
-                              "‌": "", "‍": "", "⁠": ""})
+                              "с": "c", "х": "x", "і": "i", "\u200b": "",
+                              "\u200c": "", "\u200d": "", "\u2060": ""})
 _PATTERNS = [
     r"\b(write|writing|written)[\s-]*(it|this|the balance|the invoice)?\s*off\b",
     r"\bwaive[sd]?\b", r"\bforgive\b", r"\bcancel (the|this) (invoice|balance|debt)\b",

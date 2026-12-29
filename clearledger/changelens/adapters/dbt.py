@@ -97,7 +97,7 @@ LINEAGE_VERSION = 1  # bump when column lineage changes what it computes, so cac
 
 
 def _job_key(sql: str, schema: dict[str, dict[str, str]], dialect: str) -> str:
-    return hashlib.sha1(json.dumps([LINEAGE_VERSION, sql, dialect, sorted((k, sorted(v)) for k, v in schema.items())]).encode()).hexdigest()
+    return hashlib.sha1(json.dumps([LINEAGE_VERSION, sql, dialect, sorted((k, sorted(v)) for k, v in schema.items())]).encode(), usedforsecurity=False).hexdigest()
 
 
 def _all_lineage(jobs: list[tuple[str, str, dict[str, dict[str, str]], str]], cache_path: Path | None, notes: list[str] | None = None) -> list[tuple[str, list[str], dict[str, list[tuple[str, str]]], str | None]]:
