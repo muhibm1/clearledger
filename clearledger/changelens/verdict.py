@@ -254,7 +254,7 @@ def _fingerprint(store: Store, cs: ChangeSet, constraints: list[Constraint], ris
         "decision": newest_decision[0] if newest_decision else None,
         "problems": problems,
     }
-    return hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 def preflight(

@@ -228,8 +228,9 @@ def column_lineage(sql: str, schema: dict[str, dict[str, str]], dialect: str = "
     sub = tables_schema(expr, schema)
     try:
         # One qualification for every output column, with work shared across columns.
+        # An older sqlglot, such as the one requirements.txt pins, has no such call and fails on the missing name.
         nodes = lineage(None, expr, schema=sub, dialect=dialect)
-    except SqlglotError:
+    except (SqlglotError, AttributeError):
         nodes = None
     if isinstance(nodes, dict):
         for col in out.columns:

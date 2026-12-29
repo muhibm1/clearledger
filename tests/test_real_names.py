@@ -6,8 +6,8 @@ from pathlib import Path
 from clearledger.real_names import (DSN_SETTINGS, FOLDER_SETTINGS, PLAIN_SETTINGS, PORT_SETTINGS, REAL_NAMES,
                                     real_settings, resolved_names)
 
-CI_LOCAL = (Path(__file__).parents[1] / "scripts" / "ci-local.sh").read_text()
-# Settings ci-local.sh guards that tests reach only through a checked setting, or that name no database.
+END_TO_END = (Path(__file__).parents[1] / "scripts" / "end-to-end.sh").read_text()
+# Settings end-to-end.sh guards that tests reach only through a checked setting, or that name no database.
 NOT_CHECKED_HERE = {
     "PGHOST", "PGUSER", "CLEARLEDGER_PGHOST", "CLEARLEDGER_PGUSER",  # where Postgres is, not which database
     "ODOO_HTTP_PORT", "ODOO_URL",  # tests reach Odoo with ODOO_DB, which is checked
@@ -69,7 +69,7 @@ def test_voight_prefix_odoo_folder_and_episode_port_are_checked():
 
 
 def _shell_array(name):
-    return set(re.search(rf"^{name}=\((.*?)\)", CI_LOCAL, re.M | re.S).group(1).split())
+    return set(re.search(rf"^{name}=\((.*?)\)", END_TO_END, re.M | re.S).group(1).split())
 
 
 def test_the_real_names_match_ci_local():

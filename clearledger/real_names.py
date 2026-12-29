@@ -2,14 +2,14 @@
 
 Tests run by hand fall back to the real names (warehouse, acme, ...) when a setting is missing,
 so the root conftest.py refuses to start them when any setting resolves to one.
-./scripts/ci-local.sh sets every one of these to a `_ci` name.
+./scripts/end-to-end.sh sets every one of these to a `_ci` name.
 """
 
 from pathlib import PurePath
 
 from psycopg.conninfo import conninfo_to_dict
 
-# The same list as real_names in scripts/ci-local.sh; tests/test_real_names.py fails when they differ.
+# The same list as real_names in scripts/end-to-end.sh; tests/test_real_names.py fails when they differ.
 REAL_NAMES = {"acme", "warehouse", "adsdemo", "vtgolden", "vte_", "clearledger_reader", "ads_reader",
               "8069", "8070", "8072", ".odoo"}
 

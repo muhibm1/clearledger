@@ -1,6 +1,5 @@
-# A second opinion on a clean machine, once a week (Monday) or on demand. The CI
-# for every push runs on the developer's machine: scripts/ci-local.sh, from the
-# pre-push hook in scripts/hooks. This run checks main as a whole.
+# The whole platform on a clean machine, once a week (Monday) or on demand. Every pull request
+# runs the shared pipeline instead (.github/workflows/pipeline.yml), which needs no Odoo.
 # The whole platform end to end: a fresh Odoo with a simulated
 # year of business, the load, every dbt model and check, the unit and warehouse
 # tests, the analyst agent's tests, the four-step walkthrough, the five failure drills, the dataset build
@@ -44,6 +43,8 @@ jobs:
       CLEARLEDGER_DRILL_ODOO_START: scripts/odoo-local.sh start
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.11"

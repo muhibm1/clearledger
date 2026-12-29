@@ -33,7 +33,7 @@ class Emitted:
 
 
 def digest_paths(paths: list[Path]) -> str:
-    h = hashlib.sha1()
+    h = hashlib.sha1(usedforsecurity=False)
     for p in sorted(paths):
         if p.is_file():
             h.update(str(p).encode())

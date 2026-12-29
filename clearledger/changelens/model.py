@@ -94,7 +94,7 @@ def node_id(kind: NodeKind | str, name: str) -> str:
 
 
 def edge_id(src: str, dst: str, kind: EdgeKind | str) -> str:
-    digest = hashlib.sha1(f"{src}|{kind}|{dst}".encode()).hexdigest()[:12]
+    digest = hashlib.sha1(f"{src}|{kind}|{dst}".encode(), usedforsecurity=False).hexdigest()[:12]
     return f"e_{digest}"
 
 
@@ -150,4 +150,4 @@ class Event:
             [self.kind, self.occurred_at.isoformat(), sorted(self.assets), self.source, self.source_ref],
             default=str,
         )
-        return "ev_" + hashlib.sha1(key.encode()).hexdigest()[:12]
+        return "ev_" + hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:12]
