@@ -17,4 +17,4 @@ if [[ -n "${CI:-}" ]] && ! psql -w -X -d postgres -c "select 1" > /dev/null; the
   echo "No Postgres to test with. On GitHub that is a mistake in the workflow."
   exit 1
 fi
-.venv/bin/python -m pytest -q -rs
+"${TEST_PYTHON:-.venv/bin/python}" -m pytest -q "$@"

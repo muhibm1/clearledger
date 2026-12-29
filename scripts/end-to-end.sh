@@ -151,11 +151,9 @@ elif ! command -v pg_isready > /dev/null || ! command -v psql > /dev/null || ! p
   skip_reason="needs a Postgres server at PGHOST and its psql tool"
 fi
 if [[ -n "$skip_reason" ]]; then
-  for c in "${checks[@]}"; do echo "SKIPPED ($skip_reason): $c"; done
-  echo "Every end-to-end check passed."
-  echo "Skipped here ($skip_reason), covered by the weekly hosted run:"
+  echo "Nothing was checked: it $skip_reason. The weekly hosted run covers:"
   printf '  %s\n' "${checks[@]}"
-  exit 0
+  exit 1
 fi
 
 # Refuse to start rather than touch anything that is not this run's own.

@@ -72,7 +72,7 @@ def _shell_array(name):
     return set(re.search(rf"^{name}=\((.*?)\)", END_TO_END, re.M | re.S).group(1).split())
 
 
-def test_the_real_names_match_ci_local():
+def test_the_real_names_match_end_to_end():
     assert _shell_array("real_names") == REAL_NAMES
 
 

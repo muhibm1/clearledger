@@ -126,7 +126,8 @@ Without the `simulate` step the database-backed analyst tests fail with `databas
 Tests refuse to start when a database, role, Voight prefix, Odoo folder or episode port setting resolves to one of the stack's usual names (`warehouse`, `acme`, `adsdemo`, `vtgolden`, `vte_`, `.odoo`, port 8070 and the two reader roles), because a test run by hand would otherwise fall back to them; the check is in `conftest.py` and `clearledger/real_names.py`. `./scripts/ci-tests.sh` sets every one to its own CI value, and `CLEARLEDGER_TESTS_ALLOW_REAL_NAMES=1` lets the tests run on a stack you built only for this, as in the commands above. pytest's `--noconftest` and `--confcutdir` options skip this check, so do not use them here.
 
 Every pull request runs the shared pipeline in `.pipeline/`: leaked secrets, package holes, code mistakes
-and workflow safety, then the tests that need no Odoo (`scripts/ci-tests.sh`). `./scripts/ci-local.sh` runs
+and workflow safety, then the tests that need no Odoo
+(`scripts/ci-tests.sh` and `scripts/ci-analyst-tests.sh`). `./scripts/ci-local.sh` runs
 the same on your machine, and the pre-push hook does it for you once you turn it on with
 `git config core.hooksPath .pipeline/hooks`.
 

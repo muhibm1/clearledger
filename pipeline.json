@@ -8,7 +8,12 @@
     "install": "[ -d .venv ] || $(command -v python3.11 || echo python3) -m venv .venv; .venv/bin/python -m pip install --quiet -r requirements.txt",
     "test": "scripts/ci-tests.sh"
   },
-  "ownChecks": [],
+  "ownChecks": [
+    {
+      "name": "The analyst's tests",
+      "run": "scripts/ci-analyst-tests.sh"
+    }
+  ],
   "exceptions": [
     {
       "id": "no-command-lint",
@@ -55,7 +60,7 @@
       "id": "risky-python",
       "rule": "S608",
       "where": "analyst/onboard.py",
-      "why": "The text put in the queries comes from fixed names in this repository. Every value from outside is a parameter.",
+      "why": "Column names come from the warehouse's own catalog and the rest is fixed in this repository. Every value is a parameter.",
       "until": "2027-12-20"
     },
     {
@@ -139,7 +144,7 @@
       "id": "risky-python",
       "rule": "S608",
       "where": "clearledger/ask.py",
-      "why": "Runs a question's own query on purpose, after it is parsed as one read only select, as a role that can only read, with a row limit.",
+      "why": "Runs a question's own query on purpose: one select, checked for schemas and functions, in a read only transaction as a role that can only read.",
       "until": "2027-12-20"
     },
     {
